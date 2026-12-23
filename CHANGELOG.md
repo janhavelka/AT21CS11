@@ -1,6 +1,8 @@
 # Changelog
 
-All notable changes to this project are documented here.
+All notable changes are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
@@ -81,13 +83,13 @@ All notable changes to this project are documented here.
   transcripts and the consumed one-shot destructive fixture; retained a concise
   hardware-validation record.
 
-### Qualification
+**Qualification**
 
 - Passed an authorized 85-check destructive functional HIL run on one
   ESP32-S2/AT21CS11 setup. Waveform/electrical and other physical topologies
   remain unqualified and are not claimed.
 
-## Earlier releases
+**Earlier releases**
 
 The published 1.x history is available in the release notes for
 [v1.1.0](https://github.com/janhavelka/AT21CS11/releases/tag/v1.1.0),
