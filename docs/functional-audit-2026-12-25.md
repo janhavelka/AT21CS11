@@ -14,17 +14,21 @@ Static review compared operation paths to public contracts, the local chip refer
 
 ## 1. Manufacturer command combines fresh ID with stale revision
 
+**Low severity.** The example combines two observations. `readManufacturerId()` returns a fresh word, while the labels come from the last successful identification. This affects the displayed identity after a device change.
+
 [`examples/common/BringupCli.h:147-159`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/examples/common/BringupCli.h#L147-L159) · [`src/AT21CS.cpp:792-809`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/src/AT21CS.cpp#L792-L809) · [`src/AT21CS.cpp:246-252`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/src/AT21CS.cpp#L246-L252) · [`test/test_bringup_cli.cpp:113-130`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/test/test_bringup_cli.cpp#L113-L130)
 
 **Reproduction** Initialize with manufacturer ID 0x00D380. Before the next scheduled probe, replace it with a responding device of revision 5 and run manufacturer, returning raw ID 0x00D385.
 
-**Observed behavior** The CLI prints raw=0x00D385 part=AT21CS11 revision=0. The label and revision are copied from the cached initialization identity while the raw ID is obtained from the current transaction. A different part can similarly be mislabeled.
+**Observed behavior** The CLI prints raw=0x00D385 part=AT21CS11 revision=0. The label and revision are copied from the cached initialization identity while the raw ID is obtained from the current transaction.
 
 **Recommended fix** Derive the printed part and revision directly from the raw ID for this transaction using the command table masks. Keep any separately labeled cached identity distinct.
 
 **Regression test** Initialize the native test backend with 0x00D380, script a direct manufacturer read returning 0x00D385 and assert the emitted revision is 5. Also return a different recognized part and verify the corresponding label.
 
-## 2. Manual probe bypasses identity invalidation
+## 2. Manual probe can leave the CLI serial-number status stale
+
+**Low severity.** The example can label an old serial number as current between a failed manual probe and the next policy update. The driver still reports the failed probe and updates its health.
 
 [`examples/common/BringupCli.h:142-145`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/examples/common/BringupCli.h#L142-L145) · [`examples/02_multi_device_cli/main.cpp:91-98`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/examples/02_multi_device_cli/main.cpp#L91-L98) · [`examples/common/WireInstance.h:181-193`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/examples/common/WireInstance.h#L181-L193) · [`examples/common/WireInstance.h:467-470`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/examples/common/WireInstance.h#L467-L470) · [`examples/common/StatusText.h:109-112`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/examples/common/StatusText.h#L109-L112) · [`src/AT21CS.cpp:984-1004`](https://github.com/janhavelka/AT21CS11/blob/e0ee6445daa8e5e635582f7e7bfba0f4125b6d24/src/AT21CS.cpp#L984-L1004)
 
