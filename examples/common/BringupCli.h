@@ -141,7 +141,7 @@ class BringupCli {
 
   static void handleProbe(void* context, const Arguments&) {
     BringupCli& app = *static_cast<BringupCli*>(context);
-    printStatus(app._output, "probe", app._wire.driver.probe());
+    printStatus(app._output, "probe", app._wire.probe());
   }
 
   static void handleManufacturer(void* context, const Arguments&) {
@@ -151,10 +151,20 @@ class BringupCli {
         app._wire.driver.readManufacturerId(manufacturerId);
     printStatus(app._output, "manufacturer", status);
     if (status.ok()) {
+      const uint32_t partCode =
+          manufacturerId & AT21CS::cmd::MANUFACTURER_ID_PART_MASK;
+      AT21CS::PartType part = AT21CS::PartType::UNKNOWN;
+      if (partCode == AT21CS::cmd::MANUFACTURER_ID_AT21CS01_BASE) {
+        part = AT21CS::PartType::AT21CS01;
+      } else if (partCode == AT21CS::cmd::MANUFACTURER_ID_AT21CS11_BASE) {
+        part = AT21CS::PartType::AT21CS11;
+      }
+      const uint32_t revision =
+          manufacturerId & AT21CS::cmd::MANUFACTURER_ID_REVISION_MASK;
       app._output.printf("raw=0x%06lX part=%s revision=%u\n",
                          static_cast<unsigned long>(manufacturerId),
-                         AT21CS::toString(app._wire.driver.detectedPart()),
-                         static_cast<unsigned>(app._wire.driver.siliconRevision()));
+                         AT21CS::toString(part),
+                         static_cast<unsigned>(revision));
     }
   }
 

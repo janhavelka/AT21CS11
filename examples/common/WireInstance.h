@@ -178,15 +178,21 @@ class HotPlugPolicy {
     return true;
   }
 
+  // A liveness check can invalidate a serial, but only a serial read can
+  // establish that it is current. Manual probes leave the poll clock alone.
+  void noteProbeIdentity(const AT21CS::Status& status) {
+    if (!status.ok()) {
+      _identityCurrent = false;
+    }
+  }
+
   void noteProbe(uint32_t nowMs,
                  const AT21CS::Status& status,
                  AT21CS::DriverState stateAfter) {
     _pollTime.mark(nowMs);
     _lastAction = AutomaticAction::PROBE;
     _lastStatus = status;
-    if (!status.ok()) {
-      _identityCurrent = false;
-    }
+    noteProbeIdentity(status);
     if (terminal(status, stateAfter)) {
       _automaticBlocked = true;
     }
@@ -494,6 +500,12 @@ class WireInstance {
     result.presenceKnown = result.status.ok();
     result.presence = present;
     return result;
+  }
+
+  AT21CS::Status probe() {
+    const AT21CS::Status status = driver.probe();
+    _policy.noteProbeIdentity(status);
+    return status;
   }
 
   ServiceResult recover(uint32_t nowMs) {

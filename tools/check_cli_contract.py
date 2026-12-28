@@ -70,7 +70,7 @@ SINGLE_ACTION_MARKERS = {
     "handleHelp": "printHelp()",
     "handleStatus": "printInstanceStatus(",
     "handlePresence": "samplePresence(",
-    "handleProbe": "driver.probe()",
+    "handleProbe": "app._wire.probe()",
     "handleManufacturer": "readManufacturerId(",
     "handleSerial": "readSerial()",
     "handleReadEeprom": "readEeprom(",
@@ -87,7 +87,7 @@ MULTI_ACTION_MARKERS = {
     "handleHelp": "printHelp()",
     "handleStatus": "printInstanceStatus(",
     "handlePresence": "samplePresence(",
-    "handleProbe": "driver.probe()",
+    "handleProbe": "wire->probe()",
     "handleSerial": "readSerial()",
     "handleReadEeprom": "readEeprom(",
     "handleRecover": "recover(millis())",
@@ -290,8 +290,11 @@ def registrations(main: str, form: str) -> list[tuple[str, str]]:
     markers = SINGLE_ACTION_MARKERS if form == "SINGLE" else MULTI_ACTION_MARKERS
     for handler in registered:
         marker = markers.get(handler)
-        if marker is None or marker not in function_body(main, handler):
+        body = function_body(main, handler)
+        if marker is None or marker not in body:
             fail(f"{form.lower()} handler {handler} has no expected action")
+        if handler == "handleProbe" and re.search(r"\bdriver\s*\.\s*probe\s*\(", body):
+            fail(f"{form.lower()} handler bypasses WireInstance::probe()")
     return rows
 
 
@@ -408,7 +411,7 @@ def check_sources() -> None:
         if re.search(rf"\b{re.escape(obsolete_command)}\b", combined, re.I):
             fail(f"forbidden example command remains: {obsolete_command!r}")
 
-    wire = read_text(ROOT / "examples" / "common" / "WireInstance.h")
+    wire = cpp_source(ROOT / "examples" / "common" / "WireInstance.h")
     for token in (
         "backend.begin(transportConfig)",
         "bus.bind(busConfig)",

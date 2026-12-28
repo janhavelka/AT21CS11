@@ -94,7 +94,7 @@ void handleProbe(void*, const Arguments& arguments) {
     Serial.println("invalid wire; use A or B");
     return;
   }
-  printStatus(output, "probe", wire->driver.probe());
+  printStatus(output, "probe", wire->probe());
 }
 
 void handleSerial(void*, const Arguments& arguments) {

@@ -41,8 +41,8 @@ matrix coverage. Cached getters are covered by
 | Shared Reset generation and resynchronization | `test_reset_generation_is_shared`; `test_shared_reset_resynchronizes_each_device_without_cross_health`; `test_successful_reset_preserves_standard_entitlement`; `test_high_config_resynchronization_releases_conservative_entitlement`; `test_ambiguous_standard_transition_retains_exclusivity_until_reset` |
 | State admission and saturating health | table-driven lifecycle/state tests; `test_health_saturates_and_last_error_persists_across_success` |
 | No v1/dead public surface | `test_v1_surface_is_absent`; static production-placeholder checker |
-| Example parser, hot-plug policy and fairness | `test_example_cli.cpp`; `test_example_policy.cpp`; `tools/check_cli_contract.py` |
-| Single-device CLI console bytes and validation before I/O | [test_bringup_cli.cpp](test_bringup_cli.cpp) records output for help, dispatch errors, invalid arguments, absent startup, presence, shutdown and truncation. It checks Backend line-event counts for rejected arguments. |
+| Example parser, hot-plug policy and fairness | [test_example_cli.cpp](test_example_cli.cpp) covers parsing. [test_example_policy.cpp](test_example_policy.cpp) checks scheduling, manual and automatic probe failures, serial retention and two-wire status isolation. `tools/check_cli_contract.py` checks both probe handlers use the wire helper. |
+| Single-device CLI console bytes and validation before I/O | [test_bringup_cli.cpp](test_bringup_cli.cpp) records output for help, dispatch errors, invalid arguments, absent startup, presence, shutdown and truncation. It checks manufacturer labels against the returned ID, immediate serial freshness after failed probes, transfer counts and rejected arguments. |
 
 ## Build and documentation gates
 

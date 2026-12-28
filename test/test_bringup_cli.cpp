@@ -5,12 +5,17 @@
 #include <string>
 
 #include "BringupCli.h"
+#include "support/CliWireScript.h"
 #include "support/TestAccess.h"
 
 namespace {
 
 using namespace at21cs_example;
+using AT21CS::test::RecordingOutput;
 using AT21CS::test::TestAccess;
+using AT21CS::test::queueCliManufacturer;
+using AT21CS::test::queueCliNack;
+using AT21CS::test::queueCliStartup;
 
 // Literal bytes emitted by the original Arduino example, including its mix of
 // println (CRLF) and printf (LF) line endings.
@@ -31,27 +36,24 @@ constexpr char HELP[] =
     "  write-page <address> <2..16 hexadecimal digits> CONFIRM_EEPROM_OVERWRITE\n"
     "  shutdown\n";
 
-class RecordingOutput : public CliOutput {
- public:
-  void write(const char* data, size_t length) override {
-    bytes.append(data, length);
-  }
-
-  std::string bytes;
-};
-
 const char* input = "";
 
 int readChar() {
   return *input == '\0' ? -1 : static_cast<unsigned char>(*input++);
 }
 
-uint32_t nowMs() { return 10; }
+uint32_t nowMs() { return 200; }
 
 struct Console {
   RecordingOutput output;
   WireInstance wire;
   BringupCli cli{wire, output, nowMs, readChar};
+
+  void startWithDevice() {
+    TEST_ASSERT_TRUE(queueCliStartup(wire.backend));
+    cli.start();
+    TEST_ASSERT_TRUE(wire.driver.isInitialized());
+  }
 
   void command(const char* text) {
     input = text;
@@ -66,6 +68,40 @@ void expectBytes(const std::string& expected, const RecordingOutput& output,
   TEST_ASSERT_EQUAL_size_t_MESSAGE(expected.size(), output.bytes.size(), context);
   TEST_ASSERT_EQUAL_MEMORY_MESSAGE(expected.data(), output.bytes.data(),
                                    expected.size(), context);
+}
+
+void checkManualProbeFailure(AT21CS::DriverState expectedState) {
+  Console console;
+  console.startWithDevice();
+  auto& wire = console.wire;
+  const AT21CS::SerialNumberInfo serial{{0xA0, 1, 2, 3, 4, 5, 6, 0xF8}, true, true};
+  (void)wire.policy().noteSerial(AT21CS::Status::Ok(), serial);
+  TEST_ASSERT_TRUE(queueCliManufacturer(wire.backend, 0x00D380U));
+  const ServiceResult poll = wire.serviceHotPlug(
+      100, board::DETECT_SAMPLE_MS, board::DETECT_DEBOUNCE_MS, board::HOTPLUG_POLL_MS);
+  TEST_ASSERT_TRUE(poll.action == AutomaticAction::PROBE && poll.status.ok());
+  TEST_ASSERT_TRUE(wire.policy().identityCurrent());
+
+  const bool nack = expectedState == AT21CS::DriverState::OFFLINE;
+  TEST_ASSERT_TRUE(nack ? queueCliNack(wire.backend)
+                        : queueCliManufacturer(wire.backend, 0x00D200U));
+  const uint16_t before = TestAccess::timingLockAcquireCount(wire.backend);
+  console.command("probe\n");
+  expectBytes(nack ? "probe: NACK_DEVICE_ADDRESS detail=589824 phase=DEVICE_ADDRESS_READ "
+                     "index=0 msg=NACK_DEVICE_ADDRESS\n"
+                   : "probe: PART_MISMATCH detail=53760 phase=NONE index=53760 msg=PART_MISMATCH\n",
+              console.output);
+  TEST_ASSERT_TRUE(wire.driver.state() == expectedState);
+  console.command("status\n");
+  TEST_ASSERT_EQUAL_UINT16(before + 1U, TestAccess::timingLockAcquireCount(wire.backend));
+  TEST_ASSERT_FALSE(TestAccess::testOverflow(wire.backend));
+  const std::string& status = console.output.bytes;
+  TEST_ASSERT_TRUE(status.find(nack ? "state=OFFLINE " : "state=FAULT ") != std::string::npos);
+  TEST_ASSERT_TRUE(status.find("[A] identity-known=yes current=no presence=disabled\r\n") !=
+                   std::string::npos);
+  TEST_ASSERT_TRUE(status.find("[A] last-automatic=probe status=OK detail=0\n") !=
+                   std::string::npos);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(serial.bytes, wire.policy().identity(), sizeof(serial.bytes));
 }
 
 }  // namespace
@@ -114,16 +150,7 @@ void test_bringup_poll_budget_and_overlong_line_recovery() {
 void test_bringup_invalid_arguments_are_rejected_before_wire_activity() {
   Console console;
   auto& backend = console.wire.backend;
-  // A discovery response, a manufacturer address ACK, then ID 0x00D380.
-  for (bool high : {false, true, true, true, false}) {
-    TEST_ASSERT_TRUE(TestAccess::queueLineLevel(backend, high));
-  }
-  for (uint32_t bit = 1U << 23; bit != 0; bit >>= 1) {
-    TEST_ASSERT_TRUE(TestAccess::queueLineLevel(backend, (0x00D380U & bit) != 0));
-  }
-  TEST_ASSERT_TRUE(TestAccess::queueLineLevel(backend, true));
-  console.cli.start();
-  TEST_ASSERT_TRUE(console.wire.driver.isInitialized());
+  console.startWithDevice();
   // Isolate command traffic from the independently scheduled hot-plug work.
   console.wire.policy().stop();
   const uint16_t before = TestAccess::lineEventCount(backend);
@@ -155,6 +182,47 @@ void test_bringup_invalid_arguments_are_rejected_before_wire_activity() {
     TEST_ASSERT_EQUAL_UINT16_MESSAGE(before, TestAccess::lineEventCount(backend),
                                      item.command);
   }
+}
+
+void test_bringup_manufacturer_reports_returned_id_without_changing_cache() {
+  struct Case { uint32_t id; const char* labels; };
+  const Case cases[] = {
+      {0x00D380U, "raw=0x00D380 part=AT21CS11 revision=0\n"},
+      {0x00D200U, "raw=0x00D200 part=AT21CS01 revision=0\n"},
+      {0x00D385U, "raw=0x00D385 part=AT21CS11 revision=5\n"},
+      {0xFFFFFFU, "raw=0xFFFFFF part=UNKNOWN revision=7\n"},
+      {0, nullptr},  // Address NACK, no payload.
+  };
+  for (const Case& item : cases) {
+    Console console;
+    console.startWithDevice();
+    auto& backend = console.wire.backend;
+    const uint16_t before = TestAccess::timingLockAcquireCount(backend);
+    TEST_ASSERT_TRUE(item.labels ? queueCliManufacturer(backend, item.id)
+                                 : queueCliNack(backend));
+    console.command("manufacturer\n");
+    TEST_ASSERT_EQUAL_UINT16(before + 1U, TestAccess::timingLockAcquireCount(backend));
+    TEST_ASSERT_FALSE(TestAccess::testOverflow(backend));
+    const auto& driver = console.wire.driver;
+    TEST_ASSERT_EQUAL_HEX32(0x00D380U, driver.manufacturerId());
+    TEST_ASSERT_TRUE(driver.detectedPart() == AT21CS::PartType::AT21CS11);
+    TEST_ASSERT_EQUAL_UINT8(0, driver.siliconRevision());
+    if (item.labels) {
+      expectBytes(std::string("manufacturer: OK detail=0 phase=NONE index=0 msg=OK\n") +
+                      item.labels, console.output, item.labels);
+    } else {
+      expectBytes("manufacturer: NACK_DEVICE_ADDRESS detail=589824 phase=DEVICE_ADDRESS_READ "
+                  "index=0 msg=NACK_DEVICE_ADDRESS\n", console.output);
+    }
+  }
+}
+
+void test_bringup_manual_probe_nack_invalidates_serial() {
+  checkManualProbeFailure(AT21CS::DriverState::OFFLINE);
+}
+
+void test_bringup_manual_probe_part_mismatch_invalidates_serial() {
+  checkManualProbeFailure(AT21CS::DriverState::FAULT);
 }
 
 void test_bringup_absent_startup_presence_and_shutdown_output() {

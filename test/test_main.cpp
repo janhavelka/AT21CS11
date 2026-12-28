@@ -132,6 +132,9 @@ void test_command_dispatch_checks_name_arity_and_confirmation_before_action();
 void test_bringup_help_dispatch_and_confirmation_output();
 void test_bringup_poll_budget_and_overlong_line_recovery();
 void test_bringup_invalid_arguments_are_rejected_before_wire_activity();
+void test_bringup_manufacturer_reports_returned_id_without_changing_cache();
+void test_bringup_manual_probe_nack_invalidates_serial();
+void test_bringup_manual_probe_part_mismatch_invalidates_serial();
 void test_bringup_absent_startup_presence_and_shutdown_output();
 void test_multi_wire_status_output_preserves_byte_and_number_formats();
 void test_cli_output_accepts_exact_fit_and_reports_truncation();
@@ -139,6 +142,9 @@ void test_hotplug_cadence_is_immediate_exact_wrap_safe_and_has_no_catchup();
 void test_presence_debounce_handles_bounce_absence_attach_and_sample_errors();
 void test_hotplug_action_rules_and_terminal_blocking_are_simple();
 void test_serial_identity_comparison_preserves_last_good_value_on_error();
+void test_manual_probe_failure_isolated_to_selected_wire_and_preserves_cadence();
+void test_manual_probe_preserves_serial_evidence_until_next_serial_read();
+void test_automatic_probe_failure_still_updates_history_and_cadence();
 void test_example_arbiters_prevent_command_and_wire_starvation();
 
 void setUp() {}
@@ -278,6 +284,9 @@ int main() {
   RUN_TEST(test_bringup_help_dispatch_and_confirmation_output);
   RUN_TEST(test_bringup_poll_budget_and_overlong_line_recovery);
   RUN_TEST(test_bringup_invalid_arguments_are_rejected_before_wire_activity);
+  RUN_TEST(test_bringup_manufacturer_reports_returned_id_without_changing_cache);
+  RUN_TEST(test_bringup_manual_probe_nack_invalidates_serial);
+  RUN_TEST(test_bringup_manual_probe_part_mismatch_invalidates_serial);
   RUN_TEST(test_bringup_absent_startup_presence_and_shutdown_output);
   RUN_TEST(test_multi_wire_status_output_preserves_byte_and_number_formats);
   RUN_TEST(test_cli_output_accepts_exact_fit_and_reports_truncation);
@@ -285,6 +294,9 @@ int main() {
   RUN_TEST(test_presence_debounce_handles_bounce_absence_attach_and_sample_errors);
   RUN_TEST(test_hotplug_action_rules_and_terminal_blocking_are_simple);
   RUN_TEST(test_serial_identity_comparison_preserves_last_good_value_on_error);
+  RUN_TEST(test_manual_probe_failure_isolated_to_selected_wire_and_preserves_cadence);
+  RUN_TEST(test_manual_probe_preserves_serial_evidence_until_next_serial_read);
+  RUN_TEST(test_automatic_probe_failure_still_updates_history_and_cadence);
   RUN_TEST(test_example_arbiters_prevent_command_and_wire_starvation);
   return UNITY_END();
 }
