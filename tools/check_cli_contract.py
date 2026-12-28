@@ -94,6 +94,8 @@ MULTI_ACTION_MARKERS = {
     "handleShutdown": ".shutdown()",
 }
 
+DRIVER_PROBE_CALL = re.compile(r"\bdriver\s*\.\s*probe\s*\(\s*\)")
+
 EXPECTED_CATALOG = {
     "HELP": ("help", "help", 0, "help", 0, "SAFE"),
     "STATUS": ("status", "status", 0, "status <wire>", 1, "SAFE"),
@@ -243,8 +245,10 @@ def catalog_rows(
     return rows
 
 
-def function_body(source: str, function_name: str) -> str:
-    signature = re.search(rf"\bvoid\s+{function_name}\s*\([^)]*\)\s*\{{", source)
+def function_body(source: str, function_name: str, return_type: str = "void") -> str:
+    signature = re.search(
+        rf"\b{re.escape(return_type)}\s+{function_name}\s*\([^)]*\)\s*\{{", source
+    )
     if signature is None:
         fail(f"handler {function_name} has no definition")
     start = signature.end() - 1
@@ -293,8 +297,8 @@ def registrations(main: str, form: str) -> list[tuple[str, str]]:
         body = function_body(main, handler)
         if marker is None or marker not in body:
             fail(f"{form.lower()} handler {handler} has no expected action")
-        if handler == "handleProbe" and re.search(r"\bdriver\s*\.\s*probe\s*\(", body):
-            fail(f"{form.lower()} handler bypasses WireInstance::probe()")
+        if handler == "handleProbe" and (body.count(marker) != 1 or DRIVER_PROBE_CALL.search(body)):
+            fail(f"{form.lower()} handler must probe once through WireInstance::probe()")
     return rows
 
 
@@ -412,6 +416,14 @@ def check_sources() -> None:
             fail(f"forbidden example command remains: {obsolete_command!r}")
 
     wire = cpp_source(ROOT / "examples" / "common" / "WireInstance.h")
+    for name, return_type in (
+        ("probe", "AT21CS::Status"),
+        ("serviceHotPlug", "ServiceResult"),
+    ):
+        body = function_body(wire, name, return_type)
+        if len(DRIVER_PROBE_CALL.findall(body)) != 1:
+            fail(f"WireInstance::{name} must call driver.probe() exactly once")
+
     for token in (
         "backend.begin(transportConfig)",
         "bus.bind(busConfig)",
@@ -421,7 +433,6 @@ def check_sources() -> None:
         "backend.end()",
         "static_cast<uint32_t>(nowMs - sinceMs)",
         "bus.readPresenceIndicator(present)",
-        "driver.probe()",
         "driver.recover()",
     ):
         if token not in wire:
