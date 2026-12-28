@@ -38,6 +38,10 @@ the total capacitance.
 | 330 pF | 1.7 kOhm |
 | 1000 pF | 0.58 kOhm |
 
+These are timing estimates only. Check the EEPROM's DC limits at the chosen
+supply voltage and the GPIO sink-current limit before selecting a resistor.
+Measure the waveform with the final bus loading.
+
 ## Build and connect
 
 From the checkout or extracted package root in an ESP-IDF 6.0.1 shell,
@@ -79,9 +83,15 @@ manufacturer
 read-eeprom 0 8
 ```
 
-`presence` reports `presence: disabled` with the default wiring. `probe`
-checks device liveness. If the EEPROM was absent at startup, attach it and
-use `recover` to run Reset/Discovery, then `serial` to read its identity.
+`presence` reports `presence: disabled` with the default wiring. If the EEPROM
+was absent at startup, attach it and wait for automatic recovery or use
+`recover` to request Reset/Discovery immediately. Successful recovery schedules
+a serial comparison. Use `serial` for an additional read.
+
+`probe` checks liveness. A failed probe marks the previous serial stale.
+If `status` shows `FAULT`, check the connected part and expected part setting
+before restarting the example. Automatic service stops in this state.
+
 `write-page` changes EEPROM data and requires the exact confirmation token
 `CONFIRM_EEPROM_OVERWRITE`.
 Irreversible provisioning is outside the CLI. See the

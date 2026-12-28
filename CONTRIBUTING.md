@@ -2,8 +2,8 @@
 
 Run the checks that cover your change from the repository root. To find tests
 for a driver operation, see the [coverage matrix](https://github.com/janhavelka/AT21CS11/blob/main/test/COVERAGE_MATRIX.md).
-The completed ESP-IDF prompts and resolved driver audits are available in the
-[documentation archive](https://github.com/janhavelka/AT21CS11/tree/e1d7640c15d208c46d2740f14d978b19507f348f/docs).
+Git history preserves the [ESP-IDF work and driver audits](https://github.com/janhavelka/AT21CS11/tree/e1d7640c15d208c46d2740f14d978b19507f348f/docs)
+and the [resolved CLI identity audit](https://github.com/janhavelka/AT21CS11/blob/13a9e4e76d9d83d7beb63836faa5466b8c265545/docs/functional-audit-2026-12-25.md).
 
 ## Host tests and documentation
 

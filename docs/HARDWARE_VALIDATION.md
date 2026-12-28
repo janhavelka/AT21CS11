@@ -1,6 +1,7 @@
 # Hardware validation record
 
-The physical results below cover one AT21CS11 on ESP32-S2 with Arduino-ESP32.
+The physical results below cover one AT21CS11 on ESP32-S2 with Arduino-ESP32
+on 2026-08-05. They predate the shared ESP32 Backend and CLI identity fixes.
 Native ESP-IDF 6.0.1 has build coverage on ESP32-S2 and ESP32-S3. The native
 port has had no board or hardware-in-the-loop run. Its build matrix is in the
 [ESP-IDF integration guide](ESP_IDF.md).
@@ -65,8 +66,8 @@ FA9FB0556E0324F992B7486D06DBFC91AA4F6005DEF394A9426738DDF68BAC41
 896B452319FBDD835277082DC69BBC516A0F20C59EB354690227F89DB64B6C01
 ```
 
-The board was left running the one-shot HIL firmware. Reflash the intended
-application before normal use. The exact-device destructive fixture was
+At the end of the run the board still had the one-shot HIL firmware. Verify
+the installed firmware before using that board. The exact-device destructive fixture was
 removed from the repository after the run because its clean-state assumptions
 are no longer true and accidental reuse would be unsafe.
 

@@ -51,8 +51,9 @@ library version, source commit and status, SDK version and target.
 The CPU0 main task owns the wire and yields one tick after each input and
 service pass. The project uses a 240 MHz CPU, a 1000 Hz tick, `-Os`, 4 MB
 flash and an 8192-byte main-task stack with power management disabled.
-The engine stores its 128-byte input line in static storage. The formatter
-uses a 256-byte stack buffer and reads use up to 32 bytes of payload.
+The engine's static 128-byte input buffer allows up to 127 characters
+before the line ending. The formatter uses a 256-byte stack buffer. CLI
+memory reads request up to 32 bytes across frames of at most 8 bytes each.
 The runtime stack high-water mark has not been measured.
 
 Provide an external SI/O pull-up. After release, allow at most 0.60
@@ -91,8 +92,10 @@ The ESP-IDF main task is pinned to CPU0 by default. Call the library from
 task context only. ISR use is unsupported.
 
 Each frame carries at most 8 payload bytes. The Bus allows 9 ms for a
-High-Speed transfer, 24 ms for a Standard-Speed transfer and 9 ms for a
-presence check. The Backend accepts a released-high wait of at most 10 ms.
+High-Speed transfer, 24 ms for a Standard-Speed transfer, 5 ms for
+Reset/Discovery and 9 ms for a presence check. These deadlines apply to
+individual operations. A multi-frame call can take longer. The Backend
+accepts a released-high wait of at most 10 ms.
 It suspends the scheduler per frame and masks interrupts during the timed
 segments. An AT21CS01 Standard-Speed segment can mask interrupts for up to
 about 5.8 ms. Check the board's pull-up and total bus capacitance against the

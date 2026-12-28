@@ -9,9 +9,10 @@ ESP32-S2 and ESP32-S3 share one Backend with two build options.
 | Arduino-ESP32 | Arduino 3.3.11, PioArduino `platform-espressif32` 55.03.311 | [Minimal Arduino setup](#minimal-arduino-setup), [example environments](#examples-and-configuration) |
 | Native ESP-IDF | `idf.py` 6.0.1 | [Component integration](docs/ESP_IDF.md), [single-device CLI](examples/esp_idf/basic/README.md) |
 
-Native ESP-IDF support and the latest Standard-Speed fixes are in the current
-source. The published [v2.0.0 release](https://github.com/janhavelka/AT21CS11/releases/tag/v2.0.0)
-predates these changes. See the [Unreleased changelog](CHANGELOG.md)
+The published [v2.0.0 release](https://github.com/janhavelka/AT21CS11/releases/tag/v2.0.0)
+predates native ESP-IDF support, the Standard-Speed fixes and the CLI identity
+corrections. The checkout still reports `2.0.0`. Use the source commit to
+identify unreleased builds. See the [changelog](CHANGELOG.md#unreleased)
 and [migration notes](docs/MIGRATION.md).
 
 `library.json` lists `espidf` because the package ships the ESP-IDF component and native example; PlatformIO `framework = espidf` builds are not tested (only `idf.py` 6.0.1 for esp32s3/esp32s2).
@@ -34,10 +35,11 @@ private bounded timing-critical facilities only to preserve physical bit
 timing. Firmware owns serialization, scheduling, retries, backoff, identity
 association, logging, persistence and safety policy.
 
-A page write consists of one bounded frame followed by the Bus-owned fixed
-10 ms released-high software hold. The Bus does not ACK-poll. Firmware that
-needs predictable scheduling should prefer `Driver::writeEepromPage()` over a
-multi-page write and schedule other work after the call returns.
+A page write uses one bounded frame. If the device accepted or may have
+accepted a payload byte, the Bus holds SI/O released high for 10 ms without
+ACK polling. A failed hold blocks further frames until it completes. For
+predictable scheduling, use `Driver::writeEepromPage()` and schedule other
+work between pages.
 
 In AT21CS01 Standard Speed, the ESP32 Backend keeps each uninterrupted
 protocol segment interrupt-masked. This prevents an inter-byte idle gap from
@@ -68,11 +70,10 @@ budget therefore gives these approximate maximum pull-up resistances:
 | 330 pF | 1.7 kOhm |
 | 1000 pF | 0.58 kOhm |
 
-Boards near the datasheet's maximum bus capacitance or pull-up resistance need
-a stronger pull-up than the datasheet limits alone might suggest. Include
-connector, cable, device and probe capacitance, and verify the released-high
-waveform on the actual board; the datasheet's 100 pF, 1 kOhm AC-characterization
-condition is comfortably inside this Backend envelope.
+These estimates cover rise time alone. Choose an external resistor that also
+meets the [datasheet](#protocol-reference) DC limits for your part and supply
+voltage and the GPIO's sink-current limit. Include connector, cable, device
+and probe capacitance. Verify the released-high waveform on the actual board.
 
 ## Object ownership
 
@@ -153,17 +154,22 @@ AT21CS::Bus bus;
 AT21CS::Driver device;
 
 void setup() {
+  Serial.begin(115200);
   AT21CS::Esp32TransportConfig backendConfig{};
   backendConfig.sioPin = 6;
   backendConfig.presencePin = -1;
 
   AT21CS::Status status = backend.begin(backendConfig);
-  if (!status.ok()) return;
+  if (!status.ok()) {
+    Serial.println(status.msg);
+    return;
+  }
 
   AT21CS::BusConfig busConfig{};
   busConfig.transport = backend.descriptor();
   status = bus.bind(busConfig);
   if (!status.ok()) {
+    Serial.println(status.msg);
     backend.end();
     return;
   }
@@ -172,6 +178,12 @@ void setup() {
   deviceConfig.addressBits = 0;
   deviceConfig.expectedPart = AT21CS::PartType::AT21CS11;
   status = device.begin(bus, deviceConfig);
+  if (!status.ok()) {
+    Serial.println(status.msg);
+    // Keep valid bindings for a later recovery attempt after attachment.
+    return;
+  }
+  Serial.println(AT21CS::toString(device.detectedPart()));
 }
 
 void loop() {
@@ -179,13 +191,21 @@ void loop() {
 }
 ```
 
-The pin in this snippet is an application choice, not a library default or a
-board guarantee.
+Choose an SI/O pin suitable for your board, connect a common ground and fit
+an external pull-up. GPIO 6 is an example. Check the
+[rise-time budget](#esp32-pull-up-and-rise-time-envelope) for your wiring.
 
 ## Hot-plug behavior
 
-An absent device does not destroy valid Backend, Bus or Driver bindings. Later
-recovery can reuse the same objects and device configuration.
+An absent device leaves valid Backend, Bus and Driver bindings intact.
+For a bound Driver with detection disabled, check the returned `Status`
+and state before choosing the next operation.
+
+| Driver condition | Next step |
+|---|---|
+| Initialized in `READY` or `DEGRADED` | Use `Driver::probe()` for a liveness check. |
+| `OFFLINE`, `UNINIT`, or `DEGRADED` with `isInitialized() == false` | Use `Driver::recover()` for one Reset/Discovery attempt. |
+| `FAULT` after a part mismatch during initialization, recovery or a probe | Automatic service stops. Check the device and configuration, then rebind and initialize with `Driver::begin()`. Both `probe()` and `recover()` reject this state. |
 
 ### Optional detect input
 
@@ -210,14 +230,9 @@ For a fixed, non-hot-plugged device, leave `presencePin == -1` and no polling is
 required. Do not call `Bus::readPresenceIndicator()` when detection is
 disabled; it returns `UNSUPPORTED_COMMAND`.
 
-If hot-plug support is required without a separate detect signal, firmware may
-perform one liveness action at each bounded polling event:
-
-- call `Driver::probe()` while initialized in `READY` or `DEGRADED`;
-- call `Driver::recover()` while uninitialized or `OFFLINE`.
-
-The examples use a configurable 1,000 ms default. `probe()` checks liveness; it
-does not replace Reset/Discovery recovery after power-up. Transport failures
+For removable devices, firmware can schedule one probe or recovery attempt
+per polling interval. The examples use 1,000 ms between automatic attempts.
+After power-up the device needs Reset/Discovery before a probe. Transport failures
 may leave a Driver `DEGRADED` until its configured `offlineThreshold` is
 reached.
 
@@ -233,9 +248,10 @@ generations or decides replacement policy.
 
 ## RTOS integration
 
-The safe default is one firmware task or cooperative loop owning all AT21CS
-objects and calling them sequentially. Drivers sharing one Bus must always have
-the same owner.
+Use one firmware task or cooperative loop to own all AT21CS objects and call
+them sequentially. On ESP32, pin the owner task to one core because the Backend
+uses per-core cycle counts. Call from task context only. Drivers sharing one
+Bus must always have the same owner.
 
 Other application tasks may exchange copied application-defined messages with
 that owner. Queue capacity, priorities, deadlines, backoff and result routing
@@ -253,10 +269,11 @@ timeout, stalled clock, stuck line or I/O failure. `Status.detail` preserves the
 protocol phase and byte index where applicable. Callers should branch on the
 returned status instead of guessing from Driver state.
 
-Reads are address-explicit random reads; there is no current-address operation
-and no I2C-style scan. `readEeprom()` and `readSecurity()` collect every bounded
-frame in fixed-size scratch storage and update the caller buffer only after the
-whole request succeeds. On any failure, the caller buffer remains unchanged.
+`readEeprom()` and `readSecurity()` use random reads with an explicit memory
+address. They collect each frame in fixed-size scratch storage and update the
+caller buffer only after the whole request succeeds. The API has no
+current-address read or I2C-style scan. `readManufacturerId()` reads the
+three-byte ID directly and leaves the cached part, revision and ID unchanged.
 
 `WriteResult` records a proven committed prefix, the last page's accepted-byte
 evidence and whether that page may have committed. `MutationResult` similarly
@@ -307,6 +324,16 @@ qualified.
 
 Both shells for example 01 use the same [14-command engine](examples/common/BringupCli.h)
 and hot-plug service. Example 02 services two independent wires from one owner.
+Use `help` to list commands and `status` to inspect cached state. In example 02,
+specify a wire, for example `probe B` followed by `status B`.
+
+Example 01's `manufacturer` command prints the raw ID, part and revision from
+one direct read. In both examples a failed `probe` clears serial freshness
+immediately. `identity-known=yes current=no` means the previous serial is
+available for comparison. A successful probe leaves freshness unchanged.
+Only a successful serial read sets `current=yes`. The examples schedule this
+read after successful startup or recovery.
+
 From a Windows checkout, this command builds example 01 for ESP32-S3. Use
 the environment from the table for another target or example.
 
@@ -325,8 +352,10 @@ Both programs use the same [board settings](examples/common/BoardConfig.h).
 | expected part (`1` or `11`) | `AT21CS_EXAMPLE_PRIMARY_PART` | `AT21CS_EXAMPLE_SECONDARY_PART` | `11`, `11` |
 
 Override these with PlatformIO `build_flags` or native
-`target_compile_definitions` on the example's main component. Enabled detect
-pins require the external bias described above.
+`target_compile_definitions` on the example's main component. The shared
+header checks both sets of pins even in example 01. If you assign GPIO 10
+to the primary wire, move the secondary SI/O setting to a different pin.
+Enabled detect pins require the external bias described above.
 
 ## Package and development checks
 

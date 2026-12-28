@@ -3,13 +3,17 @@
 ## From v2.0.0 to Unreleased
 
 - **Arduino.** Keep the existing PioArduino platform and Backend, Bus and
-  Driver bindings. Both Arduino examples retain their commands and output.
+  Driver bindings. Command syntax and line endings are unchanged.
+- **CLI output.** Example 01 decodes the part and revision from each
+  `manufacturer` response. Both examples report `current=no` immediately
+  after a failed manual `probe` and retain the serial bytes for comparison.
+  A successful probe alone cannot refresh a stale serial.
 - **Native ESP-IDF.** The component and single-device CLI use the same
   ESP32 Backend. The manifest requires ESP-IDF 6.0.1 or later. Builds cover
   6.0.1 on ESP32-S2 and ESP32-S3. Pin the owner task to one core.
   [ESP-IDF integration guide](ESP_IDF.md)
-- **AT21CS01 Standard Speed.** Give each Standard-Speed device an exclusive
-  Bus claim on its physical wire. Budget up to about 5.8 ms of interrupt
+- **AT21CS01 Standard Speed.** Use a dedicated physical wire with one
+  AT21CS01 and a single Driver claim. Budget up to about 5.8 ms of interrupt
   masking for one segment and check that the external pull-up meets the
   [rise-time limits](../README.md#esp32-pull-up-and-rise-time-envelope).
 
@@ -67,14 +71,16 @@ Shutdown is `Driver::end()`, successful `Bus::end()`, then
 ### Removed behavior
 
 There is no `tick()`, current-address read, ready poll, scan, hidden discovery
-retry, internal reconnect loop or pin-owning Driver constructor in v2. Reads
-are address-explicit. If a device accepted or may have accepted a payload byte,
+retry, internal reconnect loop or pin-owning Driver constructor in v2.
+EEPROM and Security reads take an explicit memory address. The manufacturer
+ID uses a direct read. If a device accepted or may have accepted a payload byte,
 the Bus holds SI/O released high for 10 ms. If the hold fails, the Bus retains
 it and must complete it before the next transfer.
 
 Use `Driver::probe()` for one explicit liveness check and `Driver::recover()`
-for one explicit Reset/Discovery recovery attempt. Firmware owns their cadence
-and any retry/backoff.
+for one explicit Reset/Discovery recovery attempt. In `FAULT`, verify the
+part and configuration before rebinding and initializing the Driver.
+Firmware owns the cadence and any retry policy.
 
 ### Hot-plug
 

@@ -50,7 +50,7 @@ matrix coverage. Cached getters are covered by
 |---|---|
 | `native`, `native_sanitize` | Registered host tests exercise production core paths and scripted Backend responses. |
 | `ex_cli_s2`, `ex_cli_s3`, `ex_multi_s2`, `ex_multi_s3` | Both examples compile on the pinned Arduino platform for each target. |
-| `phy_smoke_s2`, `phy_smoke_s3` | Both Arduino Backend objects place timing-critical methods and emitted lambdas in IRAM. |
+| `phy-smoke`, `static` | `phy-smoke` builds `phy_smoke_s2` and `phy_smoke_s3`. The `static` job builds both and checks the Backend objects for IRAM placement of timing-critical methods and emitted lambdas. |
 | `esp-idf-example` | Example 01 links with ESP-IDF 6.0.1 and power management (PM) disabled on ESP32-S2 and ESP32-S3. Its Backend objects pass IRAM and SDK symbol checks. |
 | `esp-idf-smoke` | Both targets link with PM off and on at 240 MHz, a 1000 Hz tick and size optimization. Each object references the GPIO, timer, ROM delay and scheduler APIs. Only PM-enabled objects reference the PM locks, and their wrappers are checked in the linked ELF. |
 | `docs-contract` | Checks example command ownership, native shell setup, build defaults, documentation links, API names, the datasheet hash and Doxygen. Source mutations exercise missing S3 receive-driver setup and missing S2 input-byte preservation. |

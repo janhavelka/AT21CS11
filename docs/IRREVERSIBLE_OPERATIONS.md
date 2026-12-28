@@ -38,20 +38,22 @@ and the library does not invent one.
 
 ## Safe provisioning order
 
-Provisioning firmware should use an explicit, operator-authorized sequence:
+Use an explicit, operator-authorized sequence. Each permanent call below
+writes its evidence to a `MutationResult result` supplied by the caller.
+Check both the returned `Status` and that evidence before continuing.
 
 1. Initialize the Driver, read the manufacturer ID and serial number, and
    compare them with the device authorized for provisioning.
 2. Write all EEPROM and Security-user data, then read back and compare every
    byte.
-3. If required, call `permanentlyLockSecurity()` and verify its result.
+3. If required, call `permanentlyLockSecurity(result)` and verify its result.
 4. For every EEPROM zone that must become read-only, call
-   `permanentlyEnableRomZone(zone)` and verify it with
-   `readRomZoneState(zone, enabled)`.
+   `permanentlyEnableRomZone(zone, result)`. Check the result, then confirm
+   that `readRomZoneState(zone, enabled)` succeeds and sets `enabled` to true.
 5. Read all four zone states and compare the complete map with the approved
    map.
 6. Only if the map is final and explicitly approved, call
-   `permanentlyFreezeRomZones()`.
+   `permanentlyFreezeRomZones(result)` and verify its result.
 7. Perform final readback and record the serial number, Security Lock state,
    four-zone map, returned `Status`, and `MutationResult`.
 
@@ -89,7 +91,13 @@ DS20005857I:
   when unfrozen, write fixed address `0x55` and data `0xAA`, followed by a
   postcheck.
 
-After an accepted write, the Bus keeps SI/O released high for the fixed 10 ms
-library policy interval. It does not ACK-poll or replay an uncertain mutation.
+For Freeze, an address NACK can also mean the device is absent. The Driver
+accepts it as evidence of Freeze only if a direct manufacturer read confirms
+the previously detected part type. Otherwise it returns `INDETERMINATE`.
+This check cannot distinguish two devices of the same type. Always verify
+the authorized serial number separately.
+
+After a write in which a payload byte was or may have been accepted, the Bus
+keeps SI/O released high for 10 ms. It does not ACK-poll or replay a mutation.
 The application should call the public Driver methods rather than constructing
 raw command frames.

@@ -17,19 +17,23 @@ All notable changes are documented here. The format follows
   checksum-verified archive, and checks Backend IRAM placement in the CLI and
   in smoke builds with power management off and on. Testing the native shell
   on hardware and measuring its stack usage remain open.
-  [Verified CI run for the native port](https://github.com/janhavelka/AT21CS11/actions/runs/45073025774)
 
 ### Changed
 
-- Arduino and ESP-IDF now share one ESP32 Backend. The Arduino Backend
-  disassembly matched the previous implementation on both targets.
-- Both single-device shells use the same 14 commands and hot-plug policy.
-  Both Arduino examples preserve their original console bytes and line endings.
+- Arduino and ESP-IDF now share one ESP32 Backend. Both single-device
+  shells use the same 14 commands and hot-plug policy. Arduino command
+  syntax and line endings are unchanged.
 - Unified author, copyright and contact metadata for THYMOS Solution s.r.o.
   and Jan Havelka (info@thymos.cz).
 
 ### Fixed
 
+- Example 01 now decodes the part and silicon revision from the same
+  `manufacturer` response as the raw ID. The Driver's cached identity stays
+  unchanged.
+- In both examples, a failed manual `probe` immediately marks the selected
+  wire's serial number stale. The last known bytes, automatic probe history
+  and polling deadline are preserved.
 - Enabled non-blocking CLI input on ESP32-S3 by installing the USB Serial/JTAG
   receive driver. ESP32-S2 initializes its CDC read lock before the CLI starts
   and preserves the first input byte.
