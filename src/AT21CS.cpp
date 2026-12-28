@@ -133,8 +133,7 @@ Status Driver::initialize() {
   const DriverState entryState = _state;
   if (_bus->hasPresenceIndicator()) {
     bool present = false;
-    TransferResult presenceResult{};
-    Status status = _bus->_readPresence(present, presenceResult);
+    Status status = _bus->readPresenceIndicator(present);
     if (status.ok() && !present) {
       status = Status::Error(Err::NOT_PRESENT);
     }
@@ -176,8 +175,7 @@ Status Driver::recover() {
 
   if (_bus->hasPresenceIndicator()) {
     bool present = false;
-    TransferResult presenceResult{};
-    Status status = _bus->_readPresence(present, presenceResult);
+    Status status = _bus->readPresenceIndicator(present);
     if (status.ok() && !present) {
       status = Status::Error(Err::NOT_PRESENT);
     }
@@ -843,8 +841,7 @@ Status Driver::setSpeedMode(SpeedMode mode) {
 
   const DriverState entryState = _state;
   _enterOperation(DriverState::BUSY);
-  TransferResult transferResult{};
-  status = _setSpeedModeRaw(mode, transferResult);
+  status = _setSpeedModeRaw(mode);
   if (status.ok()) {
     _config.startupSpeed = mode;
   }
@@ -1056,8 +1053,7 @@ Status Driver::_synchronizeBusState(bool restoreConfiguredSpeed) {
         _config.startupSpeed == SpeedMode::STANDARD_SPEED &&
         _detectedPart == PartType::AT21CS01 &&
         _activeSpeed != SpeedMode::STANDARD_SPEED) {
-      TransferResult transferResult{};
-      return _setSpeedModeRaw(SpeedMode::STANDARD_SPEED, transferResult);
+      return _setSpeedModeRaw(SpeedMode::STANDARD_SPEED);
     }
     return Status::Ok();
   }
@@ -1075,8 +1071,7 @@ Status Driver::_synchronizeBusState(bool restoreConfiguredSpeed) {
   if (restoreConfiguredSpeed &&
       _config.startupSpeed == SpeedMode::STANDARD_SPEED &&
       _detectedPart == PartType::AT21CS01) {
-    TransferResult transferResult{};
-    return _setSpeedModeRaw(SpeedMode::STANDARD_SPEED, transferResult);
+    return _setSpeedModeRaw(SpeedMode::STANDARD_SPEED);
   }
   return Status::Ok();
 }
@@ -1369,9 +1364,7 @@ Status Driver::_classifyManufacturerIdRaw(uint32_t manufacturerId,
                        static_cast<int32_t>(manufacturerId));
 }
 
-Status Driver::_setSpeedModeRaw(SpeedMode mode,
-                                TransferResult& transferResult) {
-  transferResult = {};
+Status Driver::_setSpeedModeRaw(SpeedMode mode) {
   if (!isKnownSpeed(mode)) {
     return Status::Error(Err::INVALID_PARAM);
   }
@@ -1391,6 +1384,7 @@ Status Driver::_setSpeedModeRaw(SpeedMode mode,
       false);
   transfer.minimumPostTransferHighUs = Bus::SPEED_CHANGE_HOLD_US;
 
+  TransferResult transferResult{};
   const Status status = _bus->_execute(transfer, transferResult);
   if (status.ok()) {
     _activeSpeed = mode;
@@ -1472,8 +1466,7 @@ Status Driver::_runInitializationSequence() {
   }
 
   if (_config.startupSpeed == SpeedMode::STANDARD_SPEED) {
-    TransferResult speedResult{};
-    status = _setSpeedModeRaw(SpeedMode::STANDARD_SPEED, speedResult);
+    status = _setSpeedModeRaw(SpeedMode::STANDARD_SPEED);
   }
   return status;
 }

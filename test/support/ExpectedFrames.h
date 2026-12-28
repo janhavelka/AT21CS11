@@ -12,7 +12,6 @@ inline constexpr uint8_t SECURITY_OPCODE = 0x0Bu;
 inline constexpr uint8_t MANUFACTURER_ID_OPCODE = 0x0Cu;
 inline constexpr uint8_t STANDARD_SPEED_OPCODE = 0x0Du;
 inline constexpr uint8_t HIGH_SPEED_OPCODE = 0x0Eu;
-inline constexpr uint8_t ROM_ZONE_OPCODE = 0x07u;
 inline constexpr uint8_t FREEZE_ROM_OPCODE = 0x01u;
 inline constexpr uint8_t LOCK_SECURITY_OPCODE = 0x02u;
 

@@ -56,8 +56,7 @@ TransferPhase firstAddressPhase(const SingleWireTransfer& transfer) {
 
 bool validNackShape(const SingleWireTransfer& transfer,
                     const TransferResult& result) {
-  if (result.currentWriteByteMayBeAccepted ||
-      !hasOnlyApplicableAddressEvidence(transfer, result)) {
+  if (result.currentWriteByteMayBeAccepted) {
     return false;
   }
 
@@ -266,12 +265,9 @@ Status Bus::end() {
   if (_claimedAddressMask != 0) {
     return Status::Error(Err::BUSY, static_cast<int32_t>(_claimedAddressMask));
   }
-  if (_writeHighUntilUs != 0) {
-    TransferResult hold{};
-    const Status status = _completeWriteHighHold(hold);
-    if (!status.ok()) {
-      return status;
-    }
+  const Status holdStatus = _completeWriteHighHold();
+  if (!holdStatus.ok()) {
+    return holdStatus;
   }
 
   _transport = {};
@@ -292,11 +288,6 @@ bool Bus::isBound() const {
 
 bool Bus::hasPresenceIndicator() const {
   return _bound && _transport.readPresence != nullptr;
-}
-
-Status Bus::readPresenceIndicator(bool& present) {
-  TransferResult result{};
-  return _readPresence(present, result);
 }
 
 uint64_t Bus::generation() const {
@@ -329,12 +320,9 @@ Status Bus::_execute(const SingleWireTransfer& transfer, TransferResult& result)
   if (!_bound) {
     return Status::Error(Err::NOT_BOUND);
   }
-  if (_writeHighUntilUs != 0) {
-    TransferResult hold{};
-    const Status holdStatus = _completeWriteHighHold(hold);
-    if (!holdStatus.ok()) {
-      return holdStatus;
-    }
+  const Status holdStatus = _completeWriteHighHold();
+  if (!holdStatus.ok()) {
+    return holdStatus;
   }
 
   const uint64_t nowUs = _transport.nowUs(_transport.user);
@@ -366,12 +354,9 @@ Status Bus::_executeWrite(const SingleWireTransfer& transfer,
   if (!_bound) {
     return Status::Error(Err::NOT_BOUND);
   }
-  if (_writeHighUntilUs != 0) {
-    TransferResult retainedHold{};
-    const Status holdStatus = _completeWriteHighHold(retainedHold);
-    if (!holdStatus.ok()) {
-      return holdStatus;
-    }
+  const Status retainedHold = _completeWriteHighHold();
+  if (!retainedHold.ok()) {
+    return retainedHold;
   }
 
   const uint64_t nowUs = _transport.nowUs(_transport.user);
@@ -412,8 +397,7 @@ Status Bus::_executeWrite(const SingleWireTransfer& transfer,
   }
 
   _lastWriteCycle = result;
-  TransferResult hold{};
-  const Status holdStatus = _completeWriteHighHold(hold);
+  const Status holdStatus = _completeWriteHighHold();
   result = _lastWriteCycle;
   if (!frameStatus.ok()) {
     return frameStatus;
@@ -430,12 +414,9 @@ Status Bus::_resetAndDiscover(bool& present, TransferResult& result) {
   if (_generation == std::numeric_limits<uint64_t>::max()) {
     return Status::Error(Err::INVALID_STATE);
   }
-  if (_writeHighUntilUs != 0) {
-    TransferResult hold{};
-    const Status holdStatus = _completeWriteHighHold(hold);
-    if (!holdStatus.ok()) {
-      return holdStatus;
-    }
+  const Status holdStatus = _completeWriteHighHold();
+  if (!holdStatus.ok()) {
+    return holdStatus;
   }
 
   const uint64_t nowUs = _transport.nowUs(_transport.user);
@@ -465,8 +446,7 @@ Status Bus::_resetAndDiscover(bool& present, TransferResult& result) {
   return Status::Ok();
 }
 
-Status Bus::_completeWriteHighHold(TransferResult& result) {
-  result = {};
+Status Bus::_completeWriteHighHold() {
   if (_writeHighUntilUs == 0) {
     return Status::Ok();
   }
@@ -477,6 +457,7 @@ Status Bus::_completeWriteHighHold(TransferResult& result) {
     return Status::Error(Err::CLOCK_STALLED);
   }
 
+  TransferResult result{};
   if (_transport.nowUs(_transport.user) >= _writeHighUntilUs) {
     result.code = TransportCode::OK;
     result.phase = TransferPhase::WAIT_HIGH;
@@ -499,9 +480,8 @@ Status Bus::_completeWriteHighHold(TransferResult& result) {
   return Status::Ok();
 }
 
-Status Bus::_readPresence(bool& present, TransferResult& result) {
+Status Bus::readPresenceIndicator(bool& present) {
   present = false;
-  result = {};
   if (!_bound) {
     return Status::Error(Err::NOT_BOUND);
   }
@@ -514,7 +494,8 @@ Status Bus::_readPresence(bool& present, TransferResult& result) {
   if (!checkedDeadlineAdd(nowUs, PRESENCE_TIMEOUT_US, deadlineUs)) {
     return Status::Error(Err::CLOCK_STALLED);
   }
-  result = _transport.readPresence(present, deadlineUs, _transport.user);
+  const TransferResult result =
+      _transport.readPresence(present, deadlineUs, _transport.user);
   _previousTransfer = _lastTransfer;
   _lastTransfer = result;
   if (!validAuxiliaryResult(result, TransferPhase::PRESENCE)) {

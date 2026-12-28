@@ -108,16 +108,23 @@ void test_bounded_cli_handles_empty_crlf_and_exact_line_limit() {
   TEST_ASSERT_EQUAL_UINT32(1, arguments.count);
   TEST_ASSERT_EQUAL_STRING(maximumLine, arguments.values[0]);
 
-  for (size_t index = 0; index < LINE_BYTES; ++index) {
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(LineEvent::NONE),
-                          static_cast<int>(cli.push('b', arguments)));
+  constexpr char endings[] = {'\n', '\r'};
+  for (char ending : endings) {
+    for (size_t index = 0; index < LINE_BYTES; ++index) {
+      TEST_ASSERT_EQUAL_INT(static_cast<int>(LineEvent::NONE),
+                            static_cast<int>(cli.push('b', arguments)));
+    }
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(LineEvent::TOO_LONG),
+                          static_cast<int>(cli.push(ending, arguments)));
+    TEST_ASSERT_EQUAL_UINT32(0, arguments.count);
+    if (ending == '\r') {
+      TEST_ASSERT_EQUAL_INT(static_cast<int>(LineEvent::NONE),
+                            static_cast<int>(cli.push('\n', arguments)));
+    }
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(LineEvent::READY),
+                          static_cast<int>(pushText(cli, "help\n", arguments)));
+    TEST_ASSERT_EQUAL_STRING("help", arguments.values[0]);
   }
-  TEST_ASSERT_EQUAL_INT(static_cast<int>(LineEvent::TOO_LONG),
-                        static_cast<int>(cli.push('\n', arguments)));
-  TEST_ASSERT_EQUAL_UINT32(0, arguments.count);
-  TEST_ASSERT_EQUAL_INT(static_cast<int>(LineEvent::READY),
-                        static_cast<int>(pushText(cli, "help\n", arguments)));
-  TEST_ASSERT_EQUAL_STRING("help", arguments.values[0]);
 }
 
 void test_bounded_cli_rejects_excess_arguments_without_truncation() {

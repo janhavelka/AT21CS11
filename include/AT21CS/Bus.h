@@ -86,8 +86,7 @@ class Bus {
   Status _executeWrite(const SingleWireTransfer& transfer,
                        WriteCycleResult& result);
   Status _resetAndDiscover(bool& present, TransferResult& result);
-  Status _completeWriteHighHold(TransferResult& result);
-  Status _readPresence(bool& present, TransferResult& result);
+  Status _completeWriteHighHold();
   Status _claimAddress(uint8_t addressBits,
                        bool standardSpeed,
                        uint8_t replacedAddressMask);

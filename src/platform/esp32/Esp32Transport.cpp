@@ -131,8 +131,7 @@ Status Esp32Transport::begin(const Esp32TransportConfig& config) {
   }
   const bool presenceDisabled = config.presencePin == -1;
   if (!GPIO_IS_VALID_OUTPUT_GPIO(config.sioPin) ||
-      (!presenceDisabled && !GPIO_IS_VALID_GPIO(config.presencePin)) ||
-      config.presencePin == config.sioPin) {
+      (!presenceDisabled && !GPIO_IS_VALID_GPIO(config.presencePin))) {
     return Status::Error(Err::INVALID_CONFIG);
   }
 
@@ -371,7 +370,7 @@ TransferResult Esp32Transport::_transfer(
       AT21CS_ESP32_IRAM_ATTR {
     if (!beginTiming()) {
       setFailure(TransportCode::TIMEOUT, phase, DEADLINE_DETAIL, false);
-      return false;
+      return;
     }
     frameStarted = true;
     bool allBitsDelivered = false;
@@ -380,7 +379,7 @@ TransferResult Esp32Transport::_transfer(
       setFailure(TransportCode::TIMEOUT, phase, DEADLINE_DETAIL,
                  evidence == AckEvidence::WRITE_PAYLOAD &&
                      allBitsDelivered);
-      return false;
+      return;
     }
 
     const ReadBitResult ackBit = _readAck(timing, clock);
@@ -389,12 +388,12 @@ TransferResult Esp32Transport::_transfer(
       setFailure(TransportCode::TIMEOUT, phase, DEADLINE_DETAIL,
                  evidence == AckEvidence::WRITE_PAYLOAD &&
                      allBitsDelivered);
-      return false;
+      return;
     }
     if (ackBit.value) {
       closeTiming();
       setFailure(TransportCode::NACK, phase, 0, false);
-      return false;
+      return;
     }
 
     switch (evidence) {
@@ -418,9 +417,7 @@ TransferResult Esp32Transport::_transfer(
       setFailure(TransportCode::TIMEOUT,
                  phaseAfterAck(transfer, phase, payloadIndex),
                  DEADLINE_DETAIL, false);
-      return false;
     }
-    return true;
   };
 
   const TransportCode preStartCode =
@@ -437,13 +434,12 @@ TransferResult Esp32Transport::_transfer(
           ? TransferPhase::DEVICE_ADDRESS_READ
           : TransferPhase::DEVICE_ADDRESS_WRITE;
   if (result.ok()) {
-    (void)writeAndAck(transfer.deviceAddress, firstPhase,
-                      AckEvidence::FIRST_ADDRESS, 0);
+    writeAndAck(transfer.deviceAddress, firstPhase,
+                AckEvidence::FIRST_ADDRESS, 0);
   }
   if (result.ok() && transfer.hasMemoryAddress) {
-    (void)writeAndAck(transfer.memoryAddress,
-                      TransferPhase::MEMORY_ADDRESS,
-                      AckEvidence::MEMORY_ADDRESS, 0);
+    writeAndAck(transfer.memoryAddress, TransferPhase::MEMORY_ADDRESS,
+                AckEvidence::MEMORY_ADDRESS, 0);
   }
 
   if (result.ok() && transfer.hasRepeatedStart) {
@@ -456,15 +452,15 @@ TransferResult Esp32Transport::_transfer(
                                                         : GPIO_DETAIL,
                  false);
     } else {
-      (void)writeAndAck(transfer.repeatedDeviceAddress,
-                        TransferPhase::DEVICE_ADDRESS_READ,
-                        AckEvidence::REPEATED_ADDRESS, 0);
+      writeAndAck(transfer.repeatedDeviceAddress,
+                  TransferPhase::DEVICE_ADDRESS_READ,
+                  AckEvidence::REPEATED_ADDRESS, 0);
     }
   }
 
   for (size_t index = 0; result.ok() && index < transfer.txLength; ++index) {
-    (void)writeAndAck(txCopy[index], TransferPhase::DATA_WRITE,
-                      AckEvidence::WRITE_PAYLOAD, index);
+    writeAndAck(txCopy[index], TransferPhase::DATA_WRITE,
+                AckEvidence::WRITE_PAYLOAD, index);
   }
 
   for (size_t index = 0; result.ok() && index < transfer.rxLength; ++index) {
@@ -473,7 +469,6 @@ TransferResult Esp32Transport::_transfer(
                  DEADLINE_DETAIL, false);
       break;
     }
-    frameStarted = true;
     uint8_t value = 0;
     if (!_readEightBits(value, timing, clock)) {
       closeTiming();
@@ -913,20 +908,13 @@ void Esp32Transport::_setLine(bool released) {
 bool Esp32Transport::_readLine() const {
 #if defined(AT21CS_TESTING) && !AT21CS_HAS_ESP32_PLATFORM
   ++_timingMux;
-  if (_testLevelRead < _testLevelCount) {
-    if (_testReadCount < TEST_LEVEL_CAPACITY) {
-      _testReadCycles[_testReadCount++] = _testCycle;
-    } else {
-      _testOverflow = true;
-    }
-    return _testLevels[_testLevelRead++];
-  }
   if (_testReadCount < TEST_LEVEL_CAPACITY) {
     _testReadCycles[_testReadCount++] = _testCycle;
   } else {
     _testOverflow = true;
   }
-  return _testLineReleased;
+  return _testLevelRead < _testLevelCount ? _testLevels[_testLevelRead++]
+                                          : _testLineReleased;
 #elif AT21CS_HAS_ESP32_PLATFORM
   return gpio_ll_get_level(&GPIO,
                            static_cast<uint32_t>(_config.sioPin)) != 0;

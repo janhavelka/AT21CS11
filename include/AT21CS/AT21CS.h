@@ -236,7 +236,7 @@ class Driver {
   Status _classifyManufacturerIdRaw(uint32_t manufacturerId,
                                     PartType& part,
                                     uint8_t& siliconRevision);
-  Status _setSpeedModeRaw(SpeedMode mode, TransferResult& transferResult);
+  Status _setSpeedModeRaw(SpeedMode mode);
   Status _runInitializationSequence();
 
   Bus* _bus = nullptr;

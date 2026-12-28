@@ -102,6 +102,8 @@ void test_presence_debounce_handles_bounce_absence_attach_and_sample_errors() {
 
   TEST_ASSERT_FALSE(
       policy.notePresenceSample(0, AT21CS::Status::Ok(), true, 100));
+  TEST_ASSERT_TRUE(policy.rawKnown());
+  TEST_ASSERT_FALSE(policy.debouncedKnown());
   TEST_ASSERT_FALSE(
       policy.notePresenceSample(20, AT21CS::Status::Ok(), false, 100));
   TEST_ASSERT_FALSE(

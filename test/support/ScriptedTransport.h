@@ -26,8 +26,6 @@ enum class FakeEventKind : uint8_t {
 struct FakeEvent {
   FakeEventKind kind = FakeEventKind::NOW_US;
   uint64_t atUs = 0;
-  uint32_t value = 0;
-  size_t index = 0;
 };
 
 struct ExpectedTransfer {
@@ -218,12 +216,12 @@ class ScriptedTransport {
     return result;
   }
 
-  bool record(FakeEventKind kind, uint32_t value = 0, size_t index = 0) {
+  bool record(FakeEventKind kind) {
     if (eventCount >= EVENT_CAPACITY) {
       overflow = true;
       return false;
     }
-    events[eventCount++] = FakeEvent{kind, currentUs, value, index};
+    events[eventCount++] = FakeEvent{kind, currentUs};
     return true;
   }
 
@@ -336,16 +334,14 @@ class ScriptedTransport {
         script.result.phase != TransferPhase::NONE &&
         script.result.phase != TransferPhase::START;
     if (traceOk && firstAddressAttempted) {
-      traceOk = self.record(FakeEventKind::DEVICE_ADDRESS,
-                            transfer.deviceAddress);
+      traceOk = self.record(FakeEventKind::DEVICE_ADDRESS);
     }
     const bool memoryAddressAttempted =
         transfer.hasMemoryAddress &&
         (script.result.firstDeviceAddressAcked ||
          script.result.phase == TransferPhase::MEMORY_ADDRESS);
     if (traceOk && memoryAddressAttempted) {
-      traceOk = self.record(FakeEventKind::MEMORY_ADDRESS,
-                            transfer.memoryAddress);
+      traceOk = self.record(FakeEventKind::MEMORY_ADDRESS);
     }
     const bool repeatedAddressAttempted =
         transfer.hasRepeatedStart && script.result.memoryAddressAcked &&
@@ -356,8 +352,7 @@ class ScriptedTransport {
          script.result.phase == TransferPhase::DATA_READ ||
          script.result.phase == TransferPhase::STOP);
     if (traceOk && repeatedAddressAttempted) {
-      traceOk = self.record(FakeEventKind::RESTART,
-                            transfer.repeatedDeviceAddress);
+      traceOk = self.record(FakeEventKind::RESTART);
     }
     size_t txEvents = script.result.dataBytesTransferred;
     if (script.result.currentWriteByteMayBeAccepted ||
@@ -369,15 +364,14 @@ class ScriptedTransport {
       txEvents = transfer.txLength;
     }
     for (size_t index = 0; traceOk && index < txEvents; ++index) {
-      traceOk = self.record(FakeEventKind::TX_DATA,
-                            transfer.txData[index], index);
+      traceOk = self.record(FakeEventKind::TX_DATA);
     }
     size_t rxEvents = script.result.dataBytesTransferred;
     if (rxEvents > transfer.rxLength) {
       rxEvents = transfer.rxLength;
     }
     for (size_t index = 0; traceOk && index < rxEvents; ++index) {
-      traceOk = self.record(FakeEventKind::RX_DATA, 0, index);
+      traceOk = self.record(FakeEventKind::RX_DATA);
     }
     if (traceOk && script.result.stopCompleted) {
       traceOk = self.record(FakeEventKind::STOP);
@@ -436,8 +430,7 @@ class ScriptedTransport {
     auto& self = *static_cast<ScriptedTransport*>(user);
     ++self.waitCalls;
     self.lastWaitDeadlineUs = deadlineUs;
-    if (!self.record(FakeEventKind::WAIT_UNTIL,
-                     static_cast<uint32_t>(deadlineUs & UINT32_MAX))) {
+    if (!self.record(FakeEventKind::WAIT_UNTIL)) {
       return scriptError();
     }
     if (self.waitRead >= self.waitWrite) {

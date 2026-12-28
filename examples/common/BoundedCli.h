@@ -25,14 +25,8 @@ class BoundedCli {
   LineEvent push(char value, Arguments& arguments) {
     arguments = {};
 
-    if (value == '\n' && _ignoreLf) {
-      _ignoreLf = false;
-      return LineEvent::NONE;
-    }
-    _ignoreLf = false;
-
+    // CR consumes the line, so a following LF sees an empty buffer.
     if (value == '\r' || value == '\n') {
-      _ignoreLf = value == '\r';
       if (_discarding) {
         _discarding = false;
         _length = 0;
@@ -60,12 +54,6 @@ class BoundedCli {
 
     _line[_length++] = value;
     return LineEvent::NONE;
-  }
-
-  void reset() {
-    _length = 0;
-    _discarding = false;
-    _ignoreLf = false;
   }
 
  private:
@@ -105,7 +93,6 @@ class BoundedCli {
   char _line[LINE_BYTES] = {};
   size_t _length = 0;
   bool _discarding = false;
-  bool _ignoreLf = false;
 };
 
 inline bool parseUnsigned(const char* text,

@@ -36,7 +36,6 @@ enum class IdentityChange : uint8_t {
 
 struct IdentityObservation {
   IdentityChange change = IdentityChange::NONE;
-  bool previousKnown = false;
   uint8_t previous[AT21CS::cmd::SECURITY_SERIAL_SIZE] = {};
   uint8_t current[AT21CS::cmd::SECURITY_SERIAL_SIZE] = {};
 };
@@ -58,13 +57,7 @@ class HotPlugPolicy {
     _automaticBlocked = false;
     _recoveryPending = !initialized;
     _serialPending = initialized;
-    _rawKnown = false;
-    _candidateKnown = false;
-    _debouncedKnown = false;
-    _sampleTime = {};
-    _candidateTime = {};
-    _pollTime = {};
-    _presenceErrorKnown = false;
+    resetTiming();
     _identityCurrent = false;
     _lastAction = AutomaticAction::NONE;
     _lastStatus = AT21CS::Status::Ok();
@@ -81,7 +74,6 @@ class HotPlugPolicy {
     _sampleTime = {};
     _candidateTime = {};
     _pollTime = {};
-    _rawKnown = false;
     _candidateKnown = false;
     _debouncedKnown = false;
     _presenceErrorKnown = false;
@@ -141,7 +133,6 @@ class HotPlugPolicy {
           !_presenceErrorKnown || !sameStatus(_lastPresenceError, status);
       _presenceErrorKnown = true;
       _lastPresenceError = status;
-      _rawKnown = false;
       _candidateKnown = false;
       _debouncedKnown = false;
       _candidateTime = {};
@@ -149,8 +140,6 @@ class HotPlugPolicy {
     }
 
     _presenceErrorKnown = false;
-    _rawKnown = true;
-    _rawPresent = present;
     if (!_candidateKnown || _candidatePresent != present) {
       _candidateKnown = true;
       _candidatePresent = present;
@@ -232,7 +221,6 @@ class HotPlugPolicy {
       return observation;
     }
 
-    observation.previousKnown = _identityKnown;
     if (_identityKnown) {
       std::memcpy(observation.previous, _identity,
                   AT21CS::cmd::SECURITY_SERIAL_SIZE);
@@ -255,7 +243,7 @@ class HotPlugPolicy {
 
   bool automaticBlocked() const { return _automaticBlocked; }
   bool recoveryPending() const { return _recoveryPending; }
-  bool rawKnown() const { return _rawKnown; }
+  bool rawKnown() const { return _candidateKnown; }
   bool debouncedKnown() const { return _debouncedKnown; }
   bool debouncedPresent() const { return _debouncedPresent; }
   bool identityKnown() const { return _identityKnown; }
@@ -293,8 +281,6 @@ class HotPlugPolicy {
   }
 
   bool _active = false;
-  bool _rawKnown = false;
-  bool _rawPresent = false;
   bool _candidateKnown = false;
   bool _candidatePresent = false;
   bool _debouncedKnown = false;
