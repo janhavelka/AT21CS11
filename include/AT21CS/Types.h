@@ -44,7 +44,9 @@ enum class MutationEffect : uint8_t {
   MAY_HAVE_COMMITTED,
   /// The command was accepted but the permanent state was not verified.
   ACCEPTED,
-  /// The requested permanent state was observed.
+  /// The Driver observed the requested permanent state. A chip of the
+  /// detected part type then answered at this address. Check the serial
+  /// number separately to confirm the chip's identity.
   VERIFIED
 };
 

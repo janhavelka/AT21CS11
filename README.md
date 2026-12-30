@@ -10,8 +10,9 @@ ESP32-S2 and ESP32-S3 share one Backend with two build options.
 | Native ESP-IDF | `idf.py` 6.0.1 | [Component integration](docs/ESP_IDF.md), [single-device CLI](examples/esp_idf/basic/README.md) |
 
 The published [v2.0.0 release](https://github.com/janhavelka/AT21CS11/releases/tag/v2.0.0)
-predates native ESP-IDF support, the Standard-Speed fixes and the CLI identity
-corrections. The checkout still reports `2.0.0`. Use the source commit to
+predates native ESP-IDF support, the Standard-Speed fixes, the CLI identity
+corrections and the Security Lock and ROM-zone verification fixes.
+The checkout still reports `2.0.0`. Use the source commit to
 identify unreleased builds. See the [changelog](CHANGELOG.md#unreleased)
 and [migration notes](docs/MIGRATION.md).
 
@@ -307,6 +308,14 @@ permanent step is confirmed only when `Status::ok()` is true and
 `MutationResult::effect` is `VERIFIED`. Never automatically retry
 `MAY_HAVE_COMMITTED` or accepted-but-unverified evidence; quarantine the device
 for deliberate inspection.
+
+All three operations check the manufacturer ID after a protected answer.
+The Driver returns `INDETERMINATE` if it cannot confirm the detected part
+type. It also returns `INDETERMINATE` if Stop fails after a Check Lock
+memory-address NACK. A failed precheck prevents the write.
+A failed postcheck preserves `ACCEPTED`. Stop provisioning and do not repeat
+the write. A matching part type alone cannot establish chip identity or
+continuous contact. Compare serial numbers and repeat the read-only checks.
 
 See [the irreversible-operation guide](docs/IRREVERSIBLE_OPERATIONS.md) for the
 zone map, exact method behavior, provisioning sequence and result handling.

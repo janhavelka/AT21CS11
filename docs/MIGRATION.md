@@ -4,6 +4,15 @@
 
 - **Arduino.** Keep the existing PioArduino platform and Backend, Bus and
   Driver bindings. Command syntax and line endings are unchanged.
+- **Security Lock and ROM zones.** Budget one extra manufacturer ID frame
+  after a Check Lock memory-address NACK or a zone read of `0xFF`. A failed
+  Stop after that NACK ends the check immediately. It returns `INDETERMINATE`,
+  as does a failed ID read or a part mismatch. Check `Status` before using
+  `locked` or `enabled`. On failure, false means unknown. A failed precheck
+  sends no write. A failed postcheck keeps `ACCEPTED`. Do not repeat the write.
+  After a protected answer `Bus::snapshot().lastTransfer` is the ID read. The
+  answer itself is in `previousTransfer`.
+  See the [provisioning guide](IRREVERSIBLE_OPERATIONS.md).
 - **CLI output.** Example 01 decodes the part and revision from each
   `manufacturer` response. Both examples report `current=no` immediately
   after a failed manual `probe` and retain the serial bytes for comparison.

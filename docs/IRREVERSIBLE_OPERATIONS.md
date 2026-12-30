@@ -68,7 +68,7 @@ The returned `Status` and `MutationResult` must be considered together:
 
 | Evidence | Meaning | Required caller action |
 |---|---|---|
-| `VERIFIED`, successful `Status` | The requested permanent state was observed after the call. | Record the result and continue. |
+| `VERIFIED`, successful `Status` | The Driver observed the requested state and then confirmed the part type at this address. | Record the result and continue. |
 | `VERIFIED` with `alreadyApplied == true` | The precheck found the state already permanent; this call did not program it again. | Confirm that the observed state is expected for this device. |
 | `ACCEPTED`, failed `Status` | The device accepted the command, but post-write verification failed. | Assume it may be permanent; do not replay automatically. |
 | `MAY_HAVE_COMMITTED` | Transport evidence cannot prove whether the permanent command committed. | Quarantine the device for deliberate inspection; do not replay automatically. |
@@ -80,22 +80,57 @@ human or product-specific recovery decision outside this library.
 
 ## What the library sends
 
-The public methods use only the sequences documented by Microchip
-DS20005857I:
+Each permanent call checks the state first. It writes only if the check
+succeeds and the requested protection is absent. After an accepted write
+and the write hold, it checks the state again.
 
-- Security Lock: precheck with opcode `2h/W` and address `0x60`, then the Lock
-  write and a postcheck;
-- ROM-zone enable: read the selected opcode-`7h` register, write `0xFF` to that
-  register, then read it back;
-- ROM-zone Freeze: observe opcode `1h/W` address acknowledgement, then, only
-  when unfrozen, write fixed address `0x55` and data `0xAA`, followed by a
-  postcheck.
+- **Security Lock** uses `2h/W` and memory address `0x60`. An ACK at that
+  address means unlocked. A NACK can mean locked. If Stop fails after that
+  NACK, the Driver returns `INDETERMINATE` with phase `STOP` immediately.
+  The Driver adds data byte `0x00` for the Lock write
+  (DS20005857I §§7.5 and 7.5.2, pp. 24–25).
+- **ROM-zone enable** reads the selected register with opcode `7h`.
+  `0x00` means writable. `0xFF` can mean protected. Other values return
+  `VERIFY_MISMATCH`. The write sets the register to `0xFF`
+  (§§9.2.1–9.2.2, pp. 32–33, Table 9-3).
+- **ROM Freeze** checks the `1h/W` device address. An ACK means unfrozen.
+  A NACK can mean frozen. The Freeze write uses address `0x55` and data
+  `0xAA` (§9.2.3, p. 34).
 
-For Freeze, an address NACK can also mean the device is absent. The Driver
-accepts it as evidence of Freeze only if a direct manufacturer read confirms
-the previously detected part type. Otherwise it returns `INDETERMINATE`.
-This check cannot distinguish two devices of the same type. Always verify
-the authorized serial number separately.
+### Absence during a check
+
+The pull-up holds an undriven line high. An absent chip can therefore look
+like a NACK or a byte of `0xFF` (DS20005857I §4.1.3.4, pp. 16–17).
+For all three operations the Driver follows a protected answer with a
+direct three-byte manufacturer ID read at the same address and speed
+(§8.5, p. 30, Table 8-2). This also applies to `readSecurityLockState()`
+and `readRomZoneState()`.
+
+A match shows that a chip of the detected part type answered at this
+address after the protected answer. Another chip of the same type could
+answer. Compare the serial number before and after provisioning. The ID
+read cannot prove continuous contact during the answer itself. A brief
+interruption that ends before the ID read can still look like protection.
+Repeat the read-only state checks in steps 4, 5 and 7.
+
+If the ID read fails, the Driver returns `INDETERMINATE` with the read's
+error detail. A different or unknown part gives `INDETERMINATE` with the
+raw ID. A failed state read leaves the output false. The state is unknown.
+Stop provisioning on any failed check. An `INDETERMINATE` precheck means
+the Driver sent no permanent write (`NOT_ATTEMPTED`). After an accepted
+write, an `INDETERMINATE` postcheck leaves `ACCEPTED`. Do not repeat the write.
+
+### Timing
+
+A protected answer costs one extra frame, at most once per public call.
+Other answers cost no extra frame. These estimates use the ESP32 Backend's
+bit timing. No hardware measurements were made. The transfer deadline
+bounds the extra frame.
+
+| Speed | Time for the extra ID frame | Transfer deadline |
+|---|---|---|
+| High Speed | About 0.9 ms (`160 + 36 × 16 + 160` µs) | 9 ms |
+| Standard Speed (AT21CS01 only) | About 3.6 ms (`650 + 36 × 64 + 650` µs) | 24 ms |
 
 After a write in which a payload byte was or may have been accepted, the Bus
 keeps SI/O released high for 10 ms. It does not ACK-poll or replay a mutation.

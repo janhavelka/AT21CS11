@@ -28,6 +28,11 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- Security Lock and ROM-zone checks could report protection after a chip
+  disconnected. The Driver now returns `INDETERMINATE` if it cannot confirm
+  the detected part type after a protected answer or if Stop fails after a
+  Check Lock memory-address NACK. A failed precheck prevents programming.
+  A failed postcheck preserves `ACCEPTED`.
 - Example 01 now decodes the part and silicon revision from the same
   `manufacturer` response as the raw ID. The Driver's cached identity stays
   unchanged.

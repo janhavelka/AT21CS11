@@ -1256,12 +1256,16 @@ Status Driver::_readSecurityLockStateRaw(bool& locked) {
 
   TransferResult result{};
   const Status status = _bus->_execute(transfer, result);
-  // The documented Check Lock sequence is 2h/W plus address 0x6X. A NACK on
-  // that address means locked; there is no separate status register read.
+  // DS20005857I 7.5.2 requires Stop even after a Check Lock address NACK.
   if (status.code == Err::NACK_MEMORY_ADDRESS &&
       protocolDetailPhase(status.detail) == ProtocolPhase::MEMORY_ADDRESS) {
-    locked = true;
-    return Status::Ok();
+    if (!result.stopCompleted) {
+      return Status::Error(Err::INDETERMINATE,
+                           makeProtocolDetail(ProtocolPhase::STOP));
+    }
+    const Status confirmation = _confirmDetectedPartRaw();
+    locked = confirmation.ok();
+    return confirmation;
   }
   return status;
 }
@@ -1283,8 +1287,9 @@ Status Driver::_readRomZoneStateRaw(uint8_t zoneIndex, bool& enabled) {
     return Status::Ok();
   }
   if (value == cmd::ROM_ZONE_ROM_VALUE) {
-    enabled = true;
-    return Status::Ok();
+    const Status confirmation = _confirmDetectedPartRaw();
+    enabled = confirmation.ok();
+    return confirmation;
   }
   return Status::Error(Err::VERIFY_MISMATCH,
                        static_cast<int32_t>(value));
@@ -1312,10 +1317,16 @@ Status Driver::_observeFreezeStateRaw(bool& frozen) {
     return status;
   }
 
-  // A device-address NACK can also mean absence/wrong address. Confirm that
-  // the same identified part is alive before interpreting it as frozen.
+  status = _confirmDetectedPartRaw();
+  frozen = status.ok();
+  return status;
+}
+
+Status Driver::_confirmDetectedPartRaw() {
+  // A released line also reads as NACK or 0xFF (DS20005857I 4.1.3.4).
+  // A fresh ID confirms the part type at this address, not serial continuity.
   uint32_t manufacturerId = 0;
-  status = _readManufacturerIdRaw(manufacturerId);
+  Status status = _readManufacturerIdRaw(manufacturerId);
   if (!status.ok()) {
     return Status::Error(Err::INDETERMINATE, status.detail);
   }
@@ -1328,7 +1339,6 @@ Status Driver::_observeFreezeStateRaw(bool& frozen) {
     return Status::Error(Err::INDETERMINATE,
                          static_cast<int32_t>(manufacturerId));
   }
-  frozen = true;
   return Status::Ok();
 }
 

@@ -43,7 +43,8 @@ struct WriteResult {
 struct MutationResult {
   /// Strongest conservative evidence established by the call.
   MutationEffect effect = MutationEffect::NOT_ATTEMPTED;
-  /// The precheck observed the requested permanent state before programming.
+  /// True if the precheck saw protection and confirmed the detected part type.
+  /// The Driver then skipped programming. On failure, false means unknown.
   bool alreadyApplied = false;
 };
 
@@ -136,12 +137,16 @@ class Driver {
                            size_t length,
                            WriteResult& result);
   /// Reports whether the Security register has been permanently locked.
+  /// After a memory-address NACK, the Driver requires a completed Stop and
+  /// checks the manufacturer ID. If either check fails, it returns `INDETERMINATE`.
+  /// On failure, `locked` is false and the lock state is unknown.
   Status readSecurityLockState(bool& locked);
   /// Permanently prevents future Security-user writes.
   ///
-  /// The method prechecks Lock state, sends the documented Lock command only
-  /// when needed, then verifies the state. Lock affects Security bytes
-  /// 0x10..0x1F; it does not protect main EEPROM.
+  /// Lock affects Security bytes 0x10..0x1F only. Main EEPROM is unaffected.
+  /// The Driver checks Lock before and after programming. A locked response
+  /// needs a completed Stop and a matching part type. A failed precheck prevents
+  /// the write. A failed postcheck leaves the effect at `ACCEPTED`.
   ///
   /// @warning This operation cannot be undone. Write and read-verify all
   /// Security-user data first. Do not automatically retry ambiguous evidence.
@@ -150,13 +155,19 @@ class Driver {
   Status readSerialNumber(SerialNumberInfo& serial);
   Status readManufacturerId(uint32_t& manufacturerId);
 
-  /// Reads one ROM-zone bit; zone 0..3 maps to EEPROM 0x00..0x7F in 32-byte
-  /// increments. `enabled == true` means that zone is permanently read-only.
+  /// Reads one ROM-zone bit. Zones 0..3 cover EEPROM 0x00..0x7F in 32-byte
+  /// increments. After 0xFF, the Driver checks the manufacturer ID before
+  /// setting `enabled` to true. If it cannot confirm the detected part type,
+  /// it returns `INDETERMINATE`. On failure, `enabled` is false and the zone
+  /// state is unknown.
   Status readRomZoneState(uint8_t zoneIndex, bool& enabled);
   /// Permanently makes one 32-byte EEPROM zone read-only.
   ///
   /// Zone 0 is 0x00..0x1F, zone 1 is 0x20..0x3F, zone 2 is
   /// 0x40..0x5F, and zone 3 is 0x60..0x7F.
+  /// The Driver checks the zone before and after programming. A 0xFF response
+  /// needs a matching part type. A failed precheck prevents the write.
+  /// A failed postcheck leaves the effect at `ACCEPTED`.
   ///
   /// @warning Program and read-verify the zone first. This cannot be undone.
   Status permanentlyEnableRomZone(uint8_t zoneIndex, MutationResult& result);
@@ -232,6 +243,7 @@ class Driver {
   Status _readSecurityLockStateRaw(bool& locked);
   Status _readRomZoneStateRaw(uint8_t zoneIndex, bool& enabled);
   Status _observeFreezeStateRaw(bool& frozen);
+  Status _confirmDetectedPartRaw();
   Status _readManufacturerIdRaw(uint32_t& manufacturerId);
   Status _classifyManufacturerIdRaw(uint32_t manufacturerId,
                                     PartType& part,

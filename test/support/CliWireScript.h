@@ -31,12 +31,12 @@ inline bool queueCliManufacturer(Esp32Transport& backend, uint32_t id) {
   return TestAccess::queueLineLevel(backend, true);
 }
 
-inline bool queueCliStartup(Esp32Transport& backend) {
-  // Discovery response, release and idle before identifying an AT21CS11.
+inline bool queueCliStartup(Esp32Transport& backend, uint32_t id = 0x00D380U) {
+  // Discovery response, release and idle before identification.
   return TestAccess::queueLineLevel(backend, false) &&
          TestAccess::queueLineLevel(backend, true) &&
          TestAccess::queueLineLevel(backend, true) &&
-         queueCliManufacturer(backend, 0x00D380U);
+         queueCliManufacturer(backend, id);
 }
 
 inline bool queueCliNack(Esp32Transport& backend) {

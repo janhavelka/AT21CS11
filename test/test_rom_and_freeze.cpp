@@ -1,9 +1,11 @@
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 
 #include <unity.h>
 
 #include "AT21CS/AT21CS.h"
+#include "support/CliWireScript.h"
 #include "support/TestBuilders.h"
 
 using namespace AT21CS;
@@ -162,7 +164,270 @@ void assertMutationResult(const MutationResult& result,
   TEST_ASSERT_EQUAL(alreadyApplied, result.alreadyApplied);
 }
 
+struct Device {
+  uint32_t id;
+  SpeedMode speed;
+
+  Config config() const {
+    Config value{};
+    value.startupSpeed = speed;
+    if (speed == SpeedMode::STANDARD_SPEED) {
+      value.expectedPart = PartType::AT21CS01;
+    }
+    return value;
+  }
+};
+
+constexpr Device DEVICES[] = {{CS01_ID, SpeedMode::HIGH_SPEED},
+                              {CS01_ID, SpeedMode::STANDARD_SPEED},
+                              {CS11_ID, SpeedMode::HIGH_SPEED}};
+constexpr uint8_t LOCK = 0xFFu;  // Other targets are ROM-zone indices 0..3.
+enum class Check { DIRECT, PRECHECK, POSTCHECK };
+constexpr Check CHECKS[] = {Check::DIRECT, Check::PRECHECK, Check::POSTCHECK};
+
+void checkProtectedAnswer(Driver& driver, uint8_t target, Check check,
+                          Status expectedStatus) {
+  const SettingsSnapshot before = driver.snapshot();
+  bool protectedState = !expectedStatus.ok();
+  MutationResult result{};
+  if (!expectedStatus.ok()) {
+    result = MutationResult{MutationEffect::VERIFIED, true};
+  }
+  Status status{};
+  if (check == Check::DIRECT) {
+    status = target == LOCK ? driver.readSecurityLockState(protectedState)
+                            : driver.readRomZoneState(target, protectedState);
+  } else {
+    status = target == LOCK ? driver.permanentlyLockSecurity(result)
+                            : driver.permanentlyEnableRomZone(target, result);
+  }
+  assertStatus(expectedStatus.code, status);
+  TEST_ASSERT_EQUAL_INT32(expectedStatus.detail, status.detail);
+  if (check == Check::DIRECT) {
+    TEST_ASSERT_EQUAL(status.ok(), protectedState);
+  } else if (status.ok()) {
+    assertMutationResult(result, MutationEffect::VERIFIED,
+                         check == Check::PRECHECK);
+  } else {
+    const MutationEffect effect = check == Check::PRECHECK
+        ? MutationEffect::NOT_ATTEMPTED : MutationEffect::ACCEPTED;
+    assertMutationResult(result, effect, false);
+  }
+  const SettingsSnapshot after = driver.snapshot();
+  TEST_ASSERT_EQUAL_UINT32(before.totalSuccess + (status.ok() ? 1u : 0u),
+                           after.totalSuccess);
+  TEST_ASSERT_EQUAL_UINT32(before.totalFailures + (status.ok() ? 0u : 1u),
+                           after.totalFailures);
+  TEST_ASSERT_TRUE(status.code == after.lastStatusCode);
+  TEST_ASSERT_EQUAL_INT32(status.detail, after.lastStatusDetail);
+  TEST_ASSERT_EQUAL_HEX32(before.manufacturerId, after.manufacturerId);
+}
+
+ExpectedTransfer atSpeed(ExpectedTransfer frame, SpeedMode speed) {
+  frame.speed = speed;
+  frame.minimumPostTransferHighUs = speed == SpeedMode::HIGH_SPEED ? 160u : 650u;
+  return frame;
+}
+
+void checkScriptedProtection(Device device, uint8_t target, Check check,
+                             const TransferScript* idRead, Status expectedStatus) {
+  ScriptedTransport fake;
+  Bus bus;
+  bindBus(bus, fake);
+  Driver driver;
+  initializeDriver(driver, bus, fake, device.config(), device.id);
+  const size_t start = fake.transferCalls;
+  const ExpectedTransfer read = atSpeed(
+      target == LOCK ? lockCheck() : romRead(target), device.speed);
+  const bool write = check == Check::POSTCHECK;
+  if (write) {
+    const uint8_t zero = 0x00u;
+    TEST_ASSERT_TRUE(fake.queueTransfer(target == LOCK
+        ? memoryAddressOnlyOk(read)
+        : withExpected(randomReadOk(&zero, 1u), read)));
+    queueMutationOk(fake, atSpeed(
+        target == LOCK ? lockMutation() : romMutation(target), device.speed));
+  }
+  const uint8_t ff = 0xFFu;
+  TransferScript answer = target == LOCK
+      ? memoryAddressNack(read) : withExpected(randomReadOk(&ff, 1u), read);
+  if (idRead == nullptr) {
+    // An incomplete Check Lock Stop must end the call before the ID read.
+    answer.result.stopCompleted = false;
+  }
+  TEST_ASSERT_TRUE(fake.queueTransfer(answer));
+  if (idRead != nullptr) {
+    TEST_ASSERT_TRUE(fake.queueTransfer(*idRead));
+  }
+
+  checkProtectedAnswer(driver, target, check, expectedStatus);
+  const size_t frames = (write ? 3u : 1u) + (idRead != nullptr ? 1u : 0u);
+  TEST_ASSERT_EQUAL_UINT32(start + frames, fake.transferCalls);
+  TEST_ASSERT_EQUAL_UINT32(start + frames, fake.capturedCount);
+  TEST_ASSERT_EQUAL_UINT32(write ? 1u : 0u, fake.eventCountFor(FakeEventKind::TX_DATA));
+  TEST_ASSERT_EQUAL_UINT32(write ? 1u : 0u, fake.waitCalls);
+  assertOracleClean(fake);
+}
+
+void checkManufacturerResponses(uint8_t target) {
+  for (const Device device : DEVICES) {
+    const ExpectedTransfer frame = expected::directRead(
+        0xC1u, 3u, device.speed, device.speed == SpeedMode::HIGH_SPEED ? 160u : 650u);
+    for (const Check check : CHECKS) {
+      for (const auto code : {TransportCode::NACK, TransportCode::TIMEOUT,
+                              TransportCode::LINE_STUCK, TransportCode::IO_ERROR}) {
+        TransferScript failure = directReadFailure(code, -4901, frame);
+        failure.result.stopCompleted = code == TransportCode::NACK;
+        const int32_t detail = code == TransportCode::NACK
+            ? makeProtocolDetail(ProtocolPhase::DEVICE_ADDRESS_READ) : -4901;
+        checkScriptedProtection(device, target, check, &failure,
+                                Status::Error(Err::INDETERMINATE, detail));
+      }
+      const uint32_t other = device.id == CS01_ID ? CS11_ID : CS01_ID;
+      for (const uint32_t id : {other, 0xFFFFFFu}) {
+        const auto response = withExpected(manufacturerIdOk(id), frame);
+        checkScriptedProtection(device, target, check, &response,
+            Status::Error(Err::INDETERMINATE, static_cast<int32_t>(id)));
+      }
+      // The part must match. The low three revision bits may differ.
+      const uint32_t anotherRevision = device.id == CS01_ID ? 0x00D203u : 0x00D385u;
+      for (const uint32_t id : {device.id, anotherRevision}) {
+        const auto response = withExpected(manufacturerIdOk(id), frame);
+        checkScriptedProtection(device, target, check, &response, Status::Ok());
+      }
+    }
+  }
+}
+
+void queueLevels(Esp32Transport& backend, std::initializer_list<bool> levels) {
+  for (bool high : levels) {
+    TEST_ASSERT_TRUE(TestAccess::queueLineLevel(backend, high));
+  }
+}
+
+enum class Contact { GONE, PRESENT, STOP_LOW };
+
+void queueStateRead(Esp32Transport& backend, uint8_t target, Contact contact,
+                    bool protectedState) {
+  queueLevels(backend, {true, false});  // Idle and device-address ACK.
+  if (target != LOCK) {
+    queueLevels(backend, {false, true, false});  // Register ACK, restart, read ACK.
+  }
+  // With no further samples the released line stays high through the ID read.
+  if (contact == Contact::GONE) {
+    return;
+  }
+  const unsigned bits = target == LOCK ? 1u : 8u;
+  for (unsigned bit = 0; bit < bits; ++bit) {
+    TEST_ASSERT_TRUE(TestAccess::queueLineLevel(backend, protectedState));
+  }
+  TEST_ASSERT_TRUE(TestAccess::queueLineLevel(backend, contact != Contact::STOP_LOW));
+}
+
+void checkSimulatedLine(uint8_t target, Contact contact) {
+  for (const Device device : DEVICES) {
+    for (const Check check : CHECKS) {
+      Esp32Transport backend;
+      TestAccess::activateWithoutHardware(backend, -1);
+      Bus bus;
+      TEST_ASSERT_TRUE(bus.bind(BusConfig{backend.descriptor()}).ok());
+      TEST_ASSERT_TRUE(queueCliStartup(backend, device.id));
+      if (device.speed == SpeedMode::STANDARD_SPEED) {
+        queueLevels(backend, {true, false, true});
+      }
+      Driver driver;
+      TEST_ASSERT_TRUE(driver.begin(bus, device.config()).ok());
+      const uint16_t start = TestAccess::lineEventCount(backend);
+      const bool write = check == Check::POSTCHECK;
+      if (write) {
+        queueStateRead(backend, target, Contact::PRESENT, false);
+        // Idle, three write ACKs, Stop, end of the write-high hold.
+        queueLevels(backend, {true, false, false, false, true, true});
+      }
+      queueStateRead(backend, target, contact, true);
+      Status expectedStatus = Status::Ok();
+      if (contact == Contact::PRESENT) {
+        TEST_ASSERT_TRUE(queueCliManufacturer(backend, device.id));
+      } else {
+        const auto phase = contact == Contact::STOP_LOW
+            ? ProtocolPhase::STOP : ProtocolPhase::DEVICE_ADDRESS_READ;
+        expectedStatus = Status::Error(Err::INDETERMINATE, makeProtocolDetail(phase));
+      }
+      checkProtectedAnswer(driver, target, check, expectedStatus);
+
+      const BusSnapshot trace = bus.snapshot();
+      const TransferResult& answer = contact == Contact::STOP_LOW
+          ? trace.lastTransfer : trace.previousTransfer;
+      TEST_ASSERT_EQUAL(contact != Contact::STOP_LOW, answer.stopCompleted);
+      if (target == LOCK) {
+        TEST_ASSERT_TRUE(answer.code == TransportCode::NACK);
+        TEST_ASSERT_TRUE(answer.phase == TransferPhase::MEMORY_ADDRESS);
+      } else {
+        TEST_ASSERT_TRUE(answer.repeatedDeviceAddressAcked);
+        TEST_ASSERT_EQUAL_UINT32(1u, answer.dataBytesTransferred);
+      }
+      if (contact == Contact::GONE) {
+        TEST_ASSERT_TRUE(trace.lastTransfer.code == TransportCode::NACK);
+        TEST_ASSERT_TRUE(trace.lastTransfer.phase == TransferPhase::DEVICE_ADDRESS_READ);
+      }
+      TEST_ASSERT_EQUAL_UINT32(write ? 1u : 0u, trace.lastWriteCycle.frame.dataBytesTransferred);
+      TEST_ASSERT_EQUAL(write, trace.lastWriteCycle.holdCompleted);
+
+      // Each falling edge starts one bit. Account for all slots, including
+      // the failed ID address, so an extra payload or retry cannot hide.
+      unsigned slots = 0;
+      for (uint16_t i = start; i < TestAccess::lineEventCount(backend); ++i) {
+        if (!TestAccess::lineEventReleased(backend, i)) {
+          ++slots;
+        }
+      }
+      const unsigned readSlots = target == LOCK ? 18u : 36u;
+      const unsigned idSlots = contact == Contact::PRESENT ? 36u
+                             : contact == Contact::GONE ? 9u : 0u;
+      TEST_ASSERT_EQUAL_UINT32((write ? readSlots + 27u : 0u) + readSlots + idSlots,
+                               slots);
+      TEST_ASSERT_TRUE(TestAccess::lineReleased(backend));
+      TEST_ASSERT_FALSE(TestAccess::testOverflow(backend));
+    }
+  }
+}
+
 }  // namespace
+
+void test_lock_nack_requires_completed_stop() {
+  for (const Device device : DEVICES) {
+    for (const Check check : CHECKS) {
+      checkScriptedProtection(device, LOCK, check, nullptr,
+          Status::Error(Err::INDETERMINATE, makeProtocolDetail(ProtocolPhase::STOP)));
+    }
+  }
+}
+
+void test_lock_nack_requires_matching_part() {
+  checkManufacturerResponses(LOCK);
+}
+
+void test_rom_ff_requires_matching_part() {
+  for (uint8_t zone = 0; zone < 4; ++zone) {
+    checkManufacturerResponses(zone);
+  }
+}
+
+void test_lock_stop_low_on_simulated_line() {
+  checkSimulatedLine(LOCK, Contact::STOP_LOW);
+}
+
+void test_lock_removal_after_address_ack_on_simulated_line() {
+  checkSimulatedLine(LOCK, Contact::GONE);
+  checkSimulatedLine(LOCK, Contact::PRESENT);
+}
+
+void test_rom_removal_after_read_ack_on_simulated_line() {
+  for (uint8_t zone = 0; zone < 4; ++zone) {
+    checkSimulatedLine(zone, Contact::GONE);
+    checkSimulatedLine(zone, Contact::PRESENT);
+  }
+}
 
 void test_check_lock_frame_and_memory_nack_semantics_are_exact() {
   ScriptedTransport fake;
@@ -173,10 +438,12 @@ void test_check_lock_frame_and_memory_nack_semantics_are_exact() {
   config.addressBits = 3;
   initializeDriver(driver, bus, fake, config, CS11_ID);
 
+  const size_t start = fake.transferCalls;
   TEST_ASSERT_TRUE(fake.queueTransfer(memoryAddressOnlyOk(lockCheck(3u))));
   bool locked = true;
   TEST_ASSERT_TRUE(driver.readSecurityLockState(locked).ok());
   TEST_ASSERT_FALSE(locked);
+  TEST_ASSERT_EQUAL_UINT32(start + 1u, fake.transferCalls);
   const CapturedTransfer& unlocked = fake.captured[fake.capturedCount - 1u];
   TEST_ASSERT_EQUAL_HEX8(0x26u, unlocked.deviceAddress);
   TEST_ASSERT_TRUE(unlocked.hasMemoryAddress);
@@ -186,20 +453,25 @@ void test_check_lock_frame_and_memory_nack_semantics_are_exact() {
   TEST_ASSERT_EQUAL_UINT32(0, unlocked.rxLength);
 
   TEST_ASSERT_TRUE(fake.queueTransfer(memoryAddressNack(lockCheck(3u))));
+  TEST_ASSERT_TRUE(fake.queueTransfer(manufacturerIdOk(CS11_ID, 3u)));
   TEST_ASSERT_TRUE(driver.readSecurityLockState(locked).ok());
   TEST_ASSERT_TRUE(locked);
+  TEST_ASSERT_EQUAL_UINT32(start + 3u, fake.transferCalls);
+  TEST_ASSERT_EQUAL_HEX8(0xC7u, fake.captured[start + 2u].deviceAddress);
   TEST_ASSERT_EQUAL_UINT8(
       static_cast<uint8_t>(TransportCode::NACK),
-      static_cast<uint8_t>(bus.snapshot().lastTransfer.code));
+      static_cast<uint8_t>(bus.snapshot().previousTransfer.code));
   TEST_ASSERT_EQUAL_UINT8(
       static_cast<uint8_t>(TransferPhase::MEMORY_ADDRESS),
-      static_cast<uint8_t>(bus.snapshot().lastTransfer.phase));
+      static_cast<uint8_t>(bus.snapshot().previousTransfer.phase));
 
   TEST_ASSERT_TRUE(fake.queueTransfer(deviceAddressNack(lockCheck(3u))));
   locked = true;
   const Status status = driver.readSecurityLockState(locked);
   assertStatus(Err::NACK_DEVICE_ADDRESS, status);
   TEST_ASSERT_FALSE(locked);
+  TEST_ASSERT_EQUAL_UINT32(start + 4u, fake.transferCalls);
+  assertOracleClean(fake);
 
   Driver unbound;
   locked = true;
@@ -215,14 +487,15 @@ void test_lock_mutation_already_verified_mismatch_and_hold_ambiguity() {
     Driver driver;
     initializeDriver(driver, bus, fake, Config{}, CS11_ID);
     TEST_ASSERT_TRUE(fake.queueTransfer(memoryAddressNack(lockCheck())));
+    TEST_ASSERT_TRUE(fake.queueTransfer(manufacturerIdOk(CS11_ID)));
     const size_t firstCapture = fake.capturedCount;
     const size_t firstTransferCalls = fake.transferCalls;
     const SettingsSnapshot before = driver.snapshot();
     MutationResult result{};
     TEST_ASSERT_TRUE(driver.permanentlyLockSecurity(result).ok());
     assertMutationResult(result, MutationEffect::VERIFIED, true);
-    TEST_ASSERT_EQUAL_UINT32(firstCapture + 1u, fake.capturedCount);
-    TEST_ASSERT_EQUAL_UINT32(firstTransferCalls + 1u, fake.transferCalls);
+    TEST_ASSERT_EQUAL_UINT32(firstCapture + 2u, fake.capturedCount);
+    TEST_ASSERT_EQUAL_UINT32(firstTransferCalls + 2u, fake.transferCalls);
     TEST_ASSERT_EQUAL_UINT32(before.totalSuccess + 1u,
                              driver.snapshot().totalSuccess);
     TEST_ASSERT_FALSE(fake.overflow);
@@ -237,11 +510,12 @@ void test_lock_mutation_already_verified_mismatch_and_hold_ambiguity() {
     TEST_ASSERT_TRUE(fake.queueTransfer(memoryAddressOnlyOk(lockCheck())));
     queueMutationOk(fake, lockMutation());
     TEST_ASSERT_TRUE(fake.queueTransfer(memoryAddressNack(lockCheck())));
+    TEST_ASSERT_TRUE(fake.queueTransfer(manufacturerIdOk(CS11_ID)));
     const size_t firstCapture = fake.capturedCount;
     MutationResult result{};
     TEST_ASSERT_TRUE(driver.permanentlyLockSecurity(result).ok());
     assertMutationResult(result, MutationEffect::VERIFIED, false);
-    TEST_ASSERT_EQUAL_UINT32(firstCapture + 3u, fake.capturedCount);
+    TEST_ASSERT_EQUAL_UINT32(firstCapture + 4u, fake.capturedCount);
     const CapturedTransfer& mutation = fake.captured[firstCapture + 1u];
     TEST_ASSERT_EQUAL_HEX8(0x20u, mutation.deviceAddress);
     TEST_ASSERT_TRUE(mutation.hasMemoryAddress);
@@ -329,12 +603,14 @@ void test_rom_zone_read_mappings_and_invalid_values_are_exact() {
   initializeDriver(driver, bus, fake, Config{}, CS11_ID);
 
   for (uint8_t zone = 0; zone < 4; ++zone) {
+    const size_t start = fake.transferCalls;
     const uint8_t disabled = 0;
     TEST_ASSERT_TRUE(fake.queueTransfer(withExpected(
         randomReadOk(&disabled, 1u), romRead(zone))));
     bool enabled = true;
     TEST_ASSERT_TRUE(driver.readRomZoneState(zone, enabled).ok());
     TEST_ASSERT_FALSE(enabled);
+    TEST_ASSERT_EQUAL_UINT32(start + 1u, fake.transferCalls);
     const CapturedTransfer& first = fake.captured[fake.capturedCount - 1u];
     TEST_ASSERT_EQUAL_HEX8(0x70u, first.deviceAddress);
     TEST_ASSERT_EQUAL_HEX8(EXPECTED_ROM_REGISTERS[zone],
@@ -344,10 +620,13 @@ void test_rom_zone_read_mappings_and_invalid_values_are_exact() {
     const uint8_t enabledValue = 0xFFu;
     TEST_ASSERT_TRUE(fake.queueTransfer(withExpected(
         randomReadOk(&enabledValue, 1u), romRead(zone))));
+    TEST_ASSERT_TRUE(fake.queueTransfer(manufacturerIdOk(CS11_ID)));
     TEST_ASSERT_TRUE(driver.readRomZoneState(zone, enabled).ok());
     TEST_ASSERT_TRUE(enabled);
+    TEST_ASSERT_EQUAL_UINT32(start + 3u, fake.transferCalls);
   }
 
+  const size_t beforeInvalid = fake.transferCalls;
   const uint8_t invalid = 0x7Eu;
   TEST_ASSERT_TRUE(fake.queueTransfer(withExpected(
       randomReadOk(&invalid, 1u), romRead(0u))));
@@ -356,6 +635,8 @@ void test_rom_zone_read_mappings_and_invalid_values_are_exact() {
   assertStatus(Err::VERIFY_MISMATCH, status);
   TEST_ASSERT_EQUAL_INT32(0x7E, status.detail);
   TEST_ASSERT_FALSE(enabled);
+  TEST_ASSERT_EQUAL_UINT32(beforeInvalid + 1u, fake.transferCalls);
+  assertOracleClean(fake);
 
   const size_t transfers = fake.transferCalls;
   enabled = true;
@@ -377,12 +658,13 @@ void test_rom_zone_mutation_outcomes_and_one_health_update_are_exact() {
     const uint8_t enabled = 0xFFu;
     TEST_ASSERT_TRUE(fake.queueTransfer(withExpected(
         randomReadOk(&enabled, 1u), romRead(2u))));
+    TEST_ASSERT_TRUE(fake.queueTransfer(manufacturerIdOk(CS11_ID)));
     const size_t firstTransferCalls = fake.transferCalls;
     MutationResult result{};
     TEST_ASSERT_TRUE(driver.permanentlyEnableRomZone(2, result).ok());
     assertMutationResult(result, MutationEffect::VERIFIED, true);
-    TEST_ASSERT_EQUAL_UINT32(2, fake.capturedCount);
-    TEST_ASSERT_EQUAL_UINT32(firstTransferCalls + 1u, fake.transferCalls);
+    TEST_ASSERT_EQUAL_UINT32(3, fake.capturedCount);
+    TEST_ASSERT_EQUAL_UINT32(firstTransferCalls + 2u, fake.transferCalls);
     TEST_ASSERT_FALSE(fake.overflow);
   }
 
@@ -399,11 +681,13 @@ void test_rom_zone_mutation_outcomes_and_one_health_update_are_exact() {
     queueMutationOk(fake, romMutation(3u));
     TEST_ASSERT_TRUE(fake.queueTransfer(withExpected(
         randomReadOk(&enabled, 1u), romRead(3u))));
+    TEST_ASSERT_TRUE(fake.queueTransfer(manufacturerIdOk(CS11_ID)));
     const size_t firstCapture = fake.capturedCount;
     const SettingsSnapshot before = driver.snapshot();
     MutationResult result{};
     TEST_ASSERT_TRUE(driver.permanentlyEnableRomZone(3, result).ok());
     assertMutationResult(result, MutationEffect::VERIFIED, false);
+    TEST_ASSERT_EQUAL_UINT32(firstCapture + 4u, fake.capturedCount);
     TEST_ASSERT_EQUAL_UINT32(before.totalSuccess + 1u,
                              driver.snapshot().totalSuccess);
     const CapturedTransfer& mutation = fake.captured[firstCapture + 1u];
